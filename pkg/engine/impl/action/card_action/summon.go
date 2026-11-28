@@ -179,7 +179,11 @@ func (e PieceSummonAction) Solve(board *model.Board, state logic.ActionState, co
 	if !deck.RemoveById(s.cardID) {
 		return board, nil
 	}
-	piece := model.NewBasePiece(s.summonID, owner, c.Point, source.HP(), source.MP(), source.ATK(), source.LegalMoves(), source.AttackRanges())
+	var skills []model.Skill
+	if provider, ok := source.(model.SkillProvider); ok {
+		skills = provider.Skills()
+	}
+	piece := model.NewBasePiece(s.summonID, owner, c.Point, source.HP(), source.MP(), source.ATK(), source.LegalMoves(), source.AttackRanges(), skills...)
 	piece.SetLocalizeTag(source.LocalizeTag())
 	piece.SetUsedActionCost(piece.MaxActionCost())
 	if !next.SetPiece(c.Point, piece) {

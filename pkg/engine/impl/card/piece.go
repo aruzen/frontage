@@ -32,14 +32,16 @@ type BasePiece struct {
 	model.BaseCard
 	legalMoves   []pkg.Point
 	attackRanges []pkg.Point
+	skills       []model.Skill
 	hp, mp, atk  int
 }
 
-func NewBasePiece(base *model.BaseCard, hp, mp, atk int, legalMoves, attackRanges []pkg.Point) *BasePiece {
+func NewBasePiece(base *model.BaseCard, hp, mp, atk int, legalMoves, attackRanges []pkg.Point, skills ...model.Skill) *BasePiece {
 	return &BasePiece{
 		BaseCard:     *base,
 		legalMoves:   append([]pkg.Point(nil), legalMoves...),
 		attackRanges: append([]pkg.Point(nil), attackRanges...),
+		skills:       append([]model.Skill(nil), skills...),
 		hp:           hp,
 		mp:           mp,
 		atk:          atk,
@@ -74,6 +76,10 @@ func (p *BasePiece) AttackRanges() []pkg.Point {
 	return result
 }
 
+func (p *BasePiece) Skills() []model.Skill {
+	return append([]model.Skill(nil), p.skills...)
+}
+
 func (p *BasePiece) Copy() MutablePiece {
 	legalMoves := make([]pkg.Point, len(p.legalMoves))
 	copy(legalMoves, p.legalMoves)
@@ -83,6 +89,7 @@ func (p *BasePiece) Copy() MutablePiece {
 		BaseCard:     *p.BaseCard.CardCopy().(*model.BaseCard),
 		legalMoves:   legalMoves,
 		attackRanges: attackRanges,
+		skills:       p.Skills(),
 		hp:           p.hp,
 		mp:           p.mp,
 		atk:          p.atk,
@@ -98,6 +105,7 @@ func (p *BasePiece) Mirror(uuid uuid.UUID) MutablePiece {
 		BaseCard:     *p.BaseCard.CardMirror(uuid).(*model.BaseCard),
 		legalMoves:   legalMoves,
 		attackRanges: attackRanges,
+		skills:       p.Skills(),
 		hp:           p.hp,
 		mp:           p.mp,
 		atk:          p.atk,

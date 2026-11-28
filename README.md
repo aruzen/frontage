@@ -18,6 +18,74 @@ go run ./cmd/server -addr :8275 -tls-cert cert.pem -tls-key key.pem
 
 PvEは現在、メイン／サブデッキのドローとパスによるターン進行に対応しています。NPCはドローしてパスします。カード使用・スキル・複合ドローは実装途中です。クライアントはサーバーからの `SyncPacket` に同じ `sync_cause` を返してください。
 
+## Windowsでのビルド
+
+以下はリポジトリ直下のPowerShellで実行します。Windows/amd64、Go 1.27.0、Zig 0.16.0、Visual Studio 2026のMSVCで確認しています。
+
+### サーバーのみ
+
+サーバーにはCコンパイラは不要です。
+
+```powershell
+New-Item -ItemType Directory -Path build -Force | Out-Null
+$env:CGO_ENABLED = '0'
+go build -o ./build/frontage-server.exe ./cmd/server
+.\build\frontage-server.exe -addr 127.0.0.1:8275
+```
+
+### C/C++向け通信クライアントDLL
+
+`lib/client/io` はcgoを使うため、Cコンパイラが必要です。MSVCの `cl.exe` をcgo用の `CC` に指定すると、Goが渡すGCC形式のオプションを受け付けず失敗します（[Go側のMSVC対応状況](https://github.com/golang/go/issues/20982)）。ここではZig内蔵Clangを使います。
+
+GoとZigをPATHから呼び出せることを確認し、cgoとコンパイラを明示します。
+
+```powershell
+go version
+zig version
+New-Item -ItemType Directory -Path build -Force | Out-Null
+$env:CGO_ENABLED = '1'
+$env:CC = 'zig cc -target x86_64-windows-gnu'
+$env:CXX = 'zig c++ -target x86_64-windows-gnu'
+go build ./...
+go build -buildmode=c-shared -o ./build/frontage-client.dll ./lib/client/io
+go test ./...
+```
+
+`build/frontage-client.dll` と、C/C++からインクルードする `build/frontage-client.h` が生成されます。通常テストはC連携部分も含めて成功しています。
+
+ローカルPvEのサンプル専用DLLは別のビルド対象で、[samplegame/](samplegame/README.md) にまとめています。
+
+CコンパイラがPATHにないと、Goは通常cgoを無効にします。その状態では `go build ./...` が成功してもDLL用のソースは対象外で、`go test ./...` は `clientMu` などの未定義エラーになります。`go env CGO_ENABLED CC` と `Get-Command zig,gcc,clang -ErrorAction SilentlyContinue` で設定と実行ファイルの場所を確認してください。IDEにコンパイラが同梱されていても、通常のPowerShellのPATHには登録されていない場合があります。
+
+Go/Zigのビルドキャッシュへの書き込みで `AccessDenied` が出る場合は、ビルド前に保存先をプロジェクト内へ変更できます。`.gocache/` はGitの対象外です。依存パッケージの保存先（`go env GOMODCACHE`）への書き込み権限と、初回ダウンロード時のネットワークアクセスは別途必要です。
+
+```powershell
+$env:GOCACHE = Join-Path (Get-Location) '.gocache'
+$env:ZIG_GLOBAL_CACHE_DIR = Join-Path $env:GOCACHE 'zig-global'
+$env:ZIG_LOCAL_CACHE_DIR = Join-Path $env:GOCACHE 'zig-local'
+```
+
+確認環境では `go test -race ./...` に `WaitOnAddress` / `WakeByAddress*` のリンクエラーが出ました。`$env:CGO_LDFLAGS = '-lapi-ms-win-core-synch-l1-2-0'` の設定後、`go test -race ./pkg` ではリンクを通過しましたが、ThreadSanitizerのメモリ確保エラーで実行に失敗しています。この環境での `-race` 成功は未確認です。通常のビルド・テストにはこの追加フラグは不要です。
+
+### MSVCからDLLを利用する
+
+DLLはZigで生成し、利用するC/C++プログラムはMSVCでビルドできます。Visual Studioのx64開発者用PowerShellで、インポートライブラリを生成します。
+
+```powershell
+@'
+LIBRARY frontage-client.dll
+EXPORTS
+    InitClient
+    CloseClient
+    SendWaitMatchMake
+    FreeCardView
+    FreeBoardView
+'@ | Set-Content -LiteralPath ./build/frontage-client.def -Encoding ascii
+lib /nologo /machine:x64 /def:build/frontage-client.def /out:build/frontage-client.lib
+```
+
+MSVC側では `frontage-client.h` をインクルードし、`frontage-client.lib` をリンクします。実行時は `frontage-client.dll` を実行ファイルと同じディレクトリに置きます。この構成でMSVCのC・C++両方のリンク・実行を確認済みです。公開関数を追加・変更した場合は、上記の `.def` の一覧も更新してください。
+
 ## 検証
 
 ```sh
@@ -33,3 +101,21 @@ go test -race ./...
 frontage © 2025 ahaha-craft.org  
 Licensed under the MIT License with the Commons Clause restriction.  
 Commercial use or resale is prohibited.
+
+## サンプルゲーム
+
+サンプル専用のCLI・ルール・C API・ビルドスクリプトは `samplegame/` にまとめています。リポジトリ直下から次のコマンドで起動できます。
+
+```sh
+go run ./samplegame/cmd/sample-game -seed 1
+```
+
+Windowsのサンプル用DLL・LIB・EXEは次のコマンドで `samplegame/build/` に生成します。
+
+```powershell
+.\samplegame\tools\build-windows-client.ps1
+```
+
+ローカルPvEの生成・状態取得・操作・キャンセル・解放APIの契約は [SAMPLE_GAME_C_API.md](samplegame/lib/client/io/SAMPLE_GAME_C_API.md) を参照してください。
+
+サンプルは25種類のカードに対応しています。毒・シールド・送還・生贄・全体凍結・召喚時の回復やドローに加え、建築家の「建設」スキルで自身を防壁（Structure）へ変えられます。カード一覧と操作方法は [サンプルゲームの説明](samplegame/README.md) にあります。

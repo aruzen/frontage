@@ -1,0 +1,48 @@
+play 1 A3
+play 1 B3
+play 2 C3
+play 1 C3
+end
+attack A3 A1
+move C3 C2
+play 2 C3
+play 1 A3
+end
+attack A3 A1
+move C2 C1
+move C3 C2
+end
+move C2 B2
+attack C1 B1
+play 2 B1
+end
+play 2 A3
+move B2 B1
+end
+attack B1 A1
+reward 1
+merchant
+buy 1
+play 4 C4
+play 1 C4 C3
+end
+reward 1
+pray
+play 3 D5
+play 4 A5
+play 3 D5 C1
+play 1 D5
+play 1 C5
+end
+play 1 D1
+attack C1 D1
+attack D5 D3
+move C5 C4
+end
+attack C1 D1
+attack C4 D4
+attack D5 D3
+play 1 C4 D2
+end
+play 1 D1
+reward 1

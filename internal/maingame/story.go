@@ -46,12 +46,25 @@ type Game struct {
 }
 
 func New(mode Mode, seed int64) (*Game, error) {
-	if mode != Story {
-		return nil, fmt.Errorf("未対応のモード %q", mode)
-	}
 	g := &Game{mode: mode, seed: seed, deck: slices.Clone(starterDeck)}
-	if err := g.beginStage(false); err != nil {
-		return nil, err
+	switch mode {
+	case Story:
+		if err := g.beginStage(false); err != nil {
+			return nil, err
+		}
+	case CTF:
+		g.battle = newBattle(7, flag, [2][]string{starterDeck, starterDeck}, g.stream(0))
+		for side, row := range []int{5, 1} {
+			for _, column := range []int{0, 6} {
+				addBattleUnit(g.battle, side, "guard", pkg.Point{X: column, Y: row})
+			}
+		}
+		g.phase = BattlePhase
+		if err := g.battle.startTurn(); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("未対応のモード %q", mode)
 	}
 	return g, nil
 }
@@ -204,6 +217,12 @@ func (g *Game) apply(command Command) error {
 }
 
 func (g *Game) finishBattle() {
+	if g.mode == CTF {
+		if g.battle.winner != ongoing {
+			g.phase = EndedPhase
+		}
+		return
+	}
 	switch g.battle.winner {
 	case 0:
 		g.gold++

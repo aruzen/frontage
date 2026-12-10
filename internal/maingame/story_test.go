@@ -10,6 +10,7 @@ import (
 
 func gameStep(t *testing.T, g *Game, text string) {
 	t.Helper()
+	t.Logf("replay: %s", text)
 	command, err := ParseCommand(text)
 	if err != nil {
 		t.Fatal(err)

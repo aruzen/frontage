@@ -1,0 +1,17 @@
+move A6 B6
+end
+end
+move B6 B5
+end
+end
+move B5 B4
+end
+end
+move B4 B3
+end
+end
+move B3 B2
+end
+end
+move B2 B1
+end

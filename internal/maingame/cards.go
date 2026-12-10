@@ -20,6 +20,7 @@ const (
 	wallHP        = 6
 	leaderHP      = 12
 	bossHP        = 8
+	ctfGateRange  = 2
 )
 
 type cardKind string

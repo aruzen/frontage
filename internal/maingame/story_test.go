@@ -87,6 +87,15 @@ func TestMerchantRemovalAndInvalidChoice(t *testing.T) {
 	}
 }
 
+func TestStoryLossEndsRunWithoutRewards(t *testing.T) {
+	g, _ := New(Story, 42)
+	g.battle.endedTurns = turnLimit - 1
+	gameStep(t, g, "end")
+	if g.phase != LostPhase || g.gold != 0 || len(g.LegalCommands()) != 0 {
+		t.Fatal("a story loss incorrectly granted a reward or allowed further commands")
+	}
+}
+
 func TestStoryRunCanBeCleared(t *testing.T) {
 	g, _ := New(Story, 42)
 	for turn := 0; turn < 240 && g.phase != WonPhase && g.phase != LostPhase; turn++ {

@@ -140,6 +140,10 @@ func (b *battle) validateCard(c Command) error {
 		if !b.vacant(target) {
 			return fmt.Errorf("転移先が埋まっています")
 		}
+		from := c.Points[0]
+		if b.goal == flag && abs(from.X-target.X)+abs(from.Y-target.Y) > ctfGateRange {
+			return fmt.Errorf("CTFの転移先は%dマス以内です", ctfGateRange)
+		}
 	}
 	return nil
 }

@@ -15,7 +15,7 @@ func TestCTFSeparatesBattlefrontsAndHidesInactiveHand(t *testing.T) {
 	g.battle.player(0).Hand = model.Cards{makeCard("gate"), makeCard("bolt"), makeCard("repair")}
 	g.battle.player(1).Hand = model.Cards{makeCard("field")}
 	before := g.Snapshot()
-	for _, text := range []string{"move C5 D5", "attack C5 E5", "play 1 C5 E4", "play 2 C5 E5", "play 3 E5", "play 2 G1"} {
+	for _, text := range []string{"move C5 D5", "attack C5 E5", "play 1 C5 E4", "play 1 A6 B1", "play 2 C5 E5", "play 3 E5", "play 2 G1"} {
 		c, err := ParseCommand(text)
 		if err != nil {
 			t.Fatal(err)

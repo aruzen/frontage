@@ -29,22 +29,17 @@ func run(input io.Reader, output io.Writer, mode maingame.Mode, seed int64, json
 		return err
 	}
 	encoder := json.NewEncoder(output)
-	show := func(message string) error {
-		state := game.Snapshot()
+	show := func(response maingame.Response) error {
 		if jsonOutput {
-			return encoder.Encode(struct {
-				OK    bool           `json:"ok"`
-				Error string         `json:"error,omitempty"`
-				State maingame.State `json:"state"`
-			}{message == "", message, state})
+			return encoder.Encode(response)
 		}
-		if message != "" {
-			fmt.Fprintln(output, message)
+		if response.Error != "" {
+			fmt.Fprintln(output, response.Error)
 		}
-		render(output, state)
+		render(output, *response.State)
 		return nil
 	}
-	if err := show(""); err != nil {
+	if err := show(game.Status()); err != nil {
 		return err
 	}
 	scanner := bufio.NewScanner(input)
@@ -54,7 +49,7 @@ func run(input io.Reader, output io.Writer, mode maingame.Mode, seed int64, json
 		case "quit":
 			return nil
 		case "", "state":
-			err = show("")
+			err = show(game.Status())
 		case "legal":
 			legal := game.Snapshot().Legal
 			if jsonOutput {
@@ -63,15 +58,7 @@ func run(input io.Reader, output io.Writer, mode maingame.Mode, seed int64, json
 				fmt.Fprintln(output, strings.Join(legal, " / "))
 			}
 		default:
-			command, failure := maingame.ParseCommand(line)
-			if failure == nil {
-				failure = game.Apply(command)
-			}
-			message := ""
-			if failure != nil {
-				message = failure.Error()
-			}
-			err = show(message)
+			err = show(game.Execute(line))
 		}
 		if err != nil {
 			return err

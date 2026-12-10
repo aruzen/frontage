@@ -2,6 +2,39 @@
 
 盤面とカード効果を扱うGo製ゲームエンジン・サーバーです。C/C++向けのクライアントAPIは `lib/client/io` にあります。
 
+## 本編のストーリーとCTF
+
+ストーリーは殲滅戦、攻城戦、ボス戦の順に進みます。戦闘間は商人か祈りを選び、土地・建物・資材を持ち越せます。CTFは同じ端末で交代する2人用対戦です。[本編の実装計画](docs/frontage-implementation-plan.md)
+
+```sh
+go run ./cmd/frontage -mode story -seed 42
+go run ./cmd/frontage -mode ctf -seed 42
+```
+
+最初に `legal` を入力すると現在使える操作が表示されます。手札の番号と座標を指定する `play 1 A3`、駒を動かす `move A3 A2`、攻撃する `attack A2 A1`、建築家の `skill A3 build`、手番を終える `end` が使えます。CTFでダメージ・修復のカードを使う場合は、`play 1 B6 B4` のように発動元の味方ユニットと同じ戦線の対象を指定します。CTFの転移は同じ戦線の縦横2マス分までです。
+
+Windows x64でCLIと本編C APIをビルドするには、Go・Zig・Visual StudioのC++ツールを用意して実行します。
+
+```powershell
+.\tools\build-windows-game.ps1
+.\build\frontage.exe -mode story -seed 42
+```
+
+生成される `build/frontage-game.h` をインクルードし、`build/frontage-game.lib` をリンクします。実行時は `build/frontage-game.dll` をクライアントの実行ファイルと同じ場所に置きます。
+
+| C API | 使い方 |
+| --- | --- |
+| `FrontageGameAPIVersion()` | コマンドとJSONの契約のバージョンを返します。初版は1です。 |
+| `FrontageCreateGame(mode, seed)` | `story` または `ctf` と64ビットのシードを指定します。失敗時は0です。 |
+| `FrontageGetGameState(handle)` | 状態をUTF-8のJSON文字列で取得します。 |
+| `FrontageApplyGameCommand(handle, command)` | CLIと同じ操作文字列を送り、結果と操作後の状態を取得します。 |
+| `FrontageFreeString(response)` | 上の2関数が返した文字列を解放します。 |
+| `FrontageCloseGame(handle)` | セッションを破棄します。成功時は0、無効なハンドルは-1です。 |
+
+応答の `ok` を確認し、`state.legal` の操作文字列をそのまま送れます。不正操作では `ok=false` と `error` が返り、状態は保持されます。無効なハンドルの `state` は `null` です。勝者の番号は `state.battle.winner` の0または1で、進行中は-1、引き分けは2です。CTFの `hand` は現在の手番側の手札です。
+
+ビルド後、Visual Studioのx64開発者用PowerShellで `.\tools\test-windows-game.ps1` を実行すると、ストーリー全3戦とCTFをCLIとMSVC経由のDLLで再生し、各操作後のJSONを比較します。
+
 ## 実行
 
 開発用のTCPサーバーを起動します。

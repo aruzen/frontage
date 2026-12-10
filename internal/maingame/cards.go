@@ -4,6 +4,7 @@ import (
 	"frontage/pkg"
 	"frontage/pkg/engine/impl/card"
 	"frontage/pkg/engine/model"
+	"github.com/google/uuid"
 )
 
 const (
@@ -17,6 +18,8 @@ const (
 	handLimit     = 8
 	buildCost     = 1
 	wallHP        = 6
+	leaderHP      = 12
+	bossHP        = 8
 )
 
 type cardKind string
@@ -71,6 +74,17 @@ func makeCard(key string) model.Card {
 		skills = []model.Skill{constructionSkill{}}
 	}
 	return card.NewBasePiece(base, def.HP, 0, def.ATK, offsets(1), offsets(def.Range), skills...)
+}
+
+func addBattleUnit(b *battle, side int, key string, point pkg.Point) {
+	def := cardDefinitions[key]
+	var skills []model.Skill
+	if key == "architect" {
+		skills = []model.Skill{constructionSkill{}}
+	}
+	piece := model.NewBasePiece(uuid.New(), b.player(side), point, def.HP, 0, def.ATK, offsets(1), offsets(def.Range), skills...)
+	piece.SetLocalizeTag(pkg.LocalizeTag(key))
+	b.board.SetPiece(point, piece)
 }
 
 func offsets(distance int) []pkg.Point {

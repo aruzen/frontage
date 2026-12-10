@@ -80,8 +80,12 @@ func newBattle(size int, goal objective, decks [2][]string, random *rand.Rand) *
 		if goal == flag || side == 1 && goal == eliminate {
 			continue
 		}
-		p := model.NewBasePiece(uuid.New(), players[side], pkg.Point{X: size / 2, Y: y}, 12, 0, 0, nil, nil)
-		p.SetLocalizeTag("leader")
+		hp, key := leaderHP, pkg.LocalizeTag("leader")
+		if side == 1 && goal == boss {
+			hp, key = bossHP, "boss"
+		}
+		p := model.NewBasePiece(uuid.New(), players[side], pkg.Point{X: size / 2, Y: y}, hp, 0, 0, nil, nil)
+		p.SetLocalizeTag(key)
 		p.SetMaxActionCost(0)
 		b.leaders[side] = p.Id()
 		b.board.SetPiece(p.Position(), p)
@@ -167,7 +171,7 @@ func (b *battle) execute(c Command) error {
 		b.endedTurns++
 		if b.goal == siege || b.goal == flag {
 			occupant := b.piece(b.castle(side))
-			if occupant != nil && b.owner(occupant) == side && occupant.LocalizeTag() != "leader" && (b.goal == flag || side == 0) {
+			if occupant != nil && b.owner(occupant) == side && !isLeader(occupant) && (b.goal == flag || side == 0) {
 				b.winner = side
 			}
 		}
@@ -329,9 +333,16 @@ func (b *battle) changeHP(point pkg.Point, delta int) error {
 	return b.removeDead(point)
 }
 
+func isLeader(p model.Piece) bool {
+	return p.LocalizeTag() == "leader" || p.LocalizeTag() == "boss"
+}
+
 func maxHP(p model.Piece) int {
-	if p.LocalizeTag() == "leader" {
-		return 12
+	switch p.LocalizeTag() {
+	case "leader":
+		return leaderHP
+	case "boss":
+		return bossHP
 	}
 	return cardDefinitions[string(p.LocalizeTag())].HP
 }

@@ -108,7 +108,7 @@ func (b *battle) validateCard(c Command) error {
 	if needsSource {
 		from := c.Points[0]
 		piece := b.piece(from)
-		if piece == nil || b.owner(piece) != side || piece.LocalizeTag() == "leader" || !b.sameLane(from, target) {
+		if piece == nil || b.owner(piece) != side || isLeader(piece) || !b.sameLane(from, target) {
 			return fmt.Errorf("発動元には同じ戦線の味方ユニットを指定してください")
 		}
 	}
@@ -160,7 +160,7 @@ func (b *battle) legal() []Command {
 			p := pkg.Point{X: x, Y: y}
 			if b.validPoint(p) {
 				cells = append(cells, p)
-				if piece := b.piece(p); piece != nil && b.owner(piece) == b.side() && piece.LocalizeTag() != "leader" {
+				if piece := b.piece(p); piece != nil && b.owner(piece) == b.side() && !isLeader(piece) {
 					allies = append(allies, p)
 				}
 			}

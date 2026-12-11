@@ -11,7 +11,6 @@ const (
 	initialSupply = 3
 	maxSupply     = 10
 	carrySupply   = 5
-	incomeTurns   = 4
 	buildLimit    = 2
 	turnLimit     = 40
 	openingHand   = 5

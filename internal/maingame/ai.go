@@ -53,8 +53,14 @@ func (b *battle) score(side int) float64 {
 	for owner := range scores {
 		scores[owner] = float64(b.supply(owner))*0.8 + float64(len(b.player(owner).Hand))*0.2
 	}
+	// Estimate at most three future payouts when comparing land with immediate actions.
+	futurePayouts := min(3, (turnLimit-b.endedTurns)/2)
 	for _, tile := range b.lands {
-		scores[tile.Side] += float64(tile.Income*max(0, incomeTurns-b.ownTurns[tile.Side])) * 0.65
+		payouts := futurePayouts
+		if limit := b.rules.IncomeTurnLimit; limit > 0 {
+			payouts = min(payouts, max(0, limit-b.ownTurns[tile.Side]))
+		}
+		scores[tile.Side] += float64(tile.Income*payouts) * 0.65
 	}
 	for y := range b.size() {
 		for x := range b.size() {

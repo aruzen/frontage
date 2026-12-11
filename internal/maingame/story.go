@@ -34,8 +34,15 @@ type stage struct {
 
 var stages = [...]stage{{3, eliminate}, {5, siege}, {7, boss}}
 
+// Rules configures a new game. The zero value uses the default rules.
+type Rules struct {
+	// IncomeTurnLimit counts each player's own turns per battle. Zero is unlimited.
+	IncomeTurnLimit int
+}
+
 type Game struct {
 	mode   Mode
+	rules  Rules
 	seed   int64
 	stage  int
 	phase  Phase
@@ -46,14 +53,21 @@ type Game struct {
 }
 
 func New(mode Mode, seed int64) (*Game, error) {
-	g := &Game{mode: mode, seed: seed, deck: slices.Clone(starterDeck)}
+	return NewWithRules(mode, seed, Rules{IncomeTurnLimit: 0})
+}
+
+func NewWithRules(mode Mode, seed int64, rules Rules) (*Game, error) {
+	if rules.IncomeTurnLimit < 0 {
+		return nil, fmt.Errorf("土地収入の手番上限は0以上にしてください")
+	}
+	g := &Game{mode: mode, rules: rules, seed: seed, deck: slices.Clone(starterDeck)}
 	switch mode {
 	case Story:
 		if err := g.beginStage(false); err != nil {
 			return nil, err
 		}
 	case CTF:
-		g.battle = newBattle(7, flag, [2][]string{starterDeck, starterDeck}, g.stream(0))
+		g.battle = newBattle(7, flag, [2][]string{starterDeck, starterDeck}, g.stream(0), rules)
 		for side, row := range []int{5, 1} {
 			for _, column := range []int{0, 6} {
 				addBattleUnit(g.battle, side, "guard", pkg.Point{X: column, Y: row})
@@ -80,7 +94,7 @@ func (g *Game) beginStage(prayer bool) error {
 	if spec.goal != eliminate {
 		enemies = append(enemies, "archer", "bolt")
 	}
-	b := newBattle(spec.size, spec.goal, [2][]string{g.deck, enemies}, random)
+	b := newBattle(spec.size, spec.goal, [2][]string{g.deck, enemies}, random, g.rules)
 	if old := g.battle; old != nil {
 		b.setSupply(0, min(carrySupply, old.supply(0)))
 		if prayer {

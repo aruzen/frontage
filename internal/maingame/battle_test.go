@@ -10,7 +10,7 @@ import (
 )
 
 func fixtureBattle(size int, goal objective) *battle {
-	return newBattle(size, goal, [2][]string{}, rand.New(rand.NewSource(1)))
+	return newBattle(size, goal, [2][]string{}, rand.New(rand.NewSource(1)), Rules{})
 }
 
 func addUnit(b *battle, side int, key string, point pkg.Point) {
@@ -68,9 +68,11 @@ func TestBattleConstructionAndIncomeCaps(t *testing.T) {
 	if b.supply(0) != 7 {
 		t.Fatalf("unexpected supply after four turns: %d", b.supply(0))
 	}
-	b = battleStep(t, battleStep(t, b, "end"), "end")
-	if b.supply(0) != 7 {
-		t.Fatal("land paid income after turn four")
+	for _, want := range []int{9, maxSupply} {
+		b = battleStep(t, battleStep(t, b, "end"), "end")
+		if got := b.supply(0); got != want {
+			t.Fatalf("supply on own turn %d = %d, want %d", b.ownTurns[0], got, want)
+		}
 	}
 }
 

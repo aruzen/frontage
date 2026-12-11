@@ -44,6 +44,7 @@ func (w wall) ID() uuid.UUID { return w.id }
 
 type battle struct {
 	board      *model.Board
+	rules      Rules
 	goal       objective
 	lands      map[pkg.Point]land
 	leaders    [2]uuid.UUID
@@ -53,7 +54,7 @@ type battle struct {
 	winner     int
 }
 
-func newBattle(size int, goal objective, decks [2][]string, random *rand.Rand) *battle {
+func newBattle(size int, goal objective, decks [2][]string, random *rand.Rand, rules Rules) *battle {
 	register.Init()
 	var players [2]model.Player
 	for side, keys := range decks {
@@ -74,6 +75,7 @@ func newBattle(size int, goal objective, decks [2][]string, random *rand.Rand) *
 	b := &battle{
 		board: model.NewBoard(model.NewBoardInfo(pkg.Size{Width: size, Height: size}, model.GENERATION_STRATEGY_CHAIN), players),
 		goal:  goal, lands: make(map[pkg.Point]land), winner: ongoing,
+		rules: rules,
 	}
 	for side, y := range []int{size - 1, 0} {
 		b.lands[pkg.Point{X: 0, Y: y}] = land{Side: side, Income: 1}
@@ -193,7 +195,7 @@ func (b *battle) execute(c Command) error {
 func (b *battle) startTurn() error {
 	side := b.side()
 	b.ownTurns[side]++
-	if b.ownTurns[side] <= incomeTurns {
+	if limit := b.rules.IncomeTurnLimit; limit == 0 || b.ownTurns[side] <= limit {
 		income := 0
 		for _, tile := range b.lands {
 			if tile.Side == side {

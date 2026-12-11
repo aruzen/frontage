@@ -8,6 +8,29 @@ import (
 	"frontage/pkg/engine/model"
 )
 
+func TestConfiguredIncomeLimitCountsEachPlayersOwnTurns(t *testing.T) {
+	for _, tc := range []struct {
+		limit int
+		want  int
+	}{{0, 8}, {2, 5}, {4, 7}} {
+		g, err := NewWithRules(CTF, 42, Rules{IncomeTurnLimit: tc.limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 9 {
+			gameStep(t, g, "end")
+		}
+		for side := range 2 {
+			if got := g.battle.supply(side); got != tc.want {
+				t.Errorf("limit %d, side %d on own turn 5: supply %d, want %d", tc.limit, side, got, tc.want)
+			}
+		}
+	}
+	if _, err := NewWithRules(CTF, 42, Rules{IncomeTurnLimit: -1}); err == nil {
+		t.Fatal("negative income limit was accepted")
+	}
+}
+
 func TestCTFSeparatesBattlefrontsAndHidesInactiveHand(t *testing.T) {
 	g, _ := New(CTF, 42)
 	addBattleUnit(g.battle, 0, "archer", pkg.Point{X: 2, Y: 4})

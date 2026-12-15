@@ -28,7 +28,7 @@ var games = struct {
 // FrontageGameAPIVersion returns the version of the command and JSON contract.
 //
 //export FrontageGameAPIVersion
-func FrontageGameAPIVersion() C.int { return 1 }
+func FrontageGameAPIVersion() C.int { return 2 }
 
 // FrontageCreateGame accepts "story" or "ctf". Zero indicates invalid input.
 //

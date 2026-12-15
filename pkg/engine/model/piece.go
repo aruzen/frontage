@@ -10,8 +10,10 @@ type Piece interface {
 	Id() uuid.UUID
 	Position() pkg.Point
 	HP() int
+	MaxHP() int
 	MP() int
 	ATK() int
+	BaseATK() int
 	UsedActionCost() int
 	MaxActionCost() int
 	Owner() Player
@@ -47,8 +49,10 @@ type BasePiece struct {
 	tag      pkg.LocalizeTag
 	position pkg.Point
 	hp       int
+	maxHP    int
 	mp       int
 	atk      int
+	baseATK  int
 	owner    Player
 
 	usedActionCost int
@@ -67,8 +71,10 @@ func NewBasePiece(id uuid.UUID, owner Player, pos pkg.Point, hp, mp, atk int, le
 		owner:         owner,
 		position:      pos,
 		hp:            hp,
+		maxHP:         hp,
 		mp:            mp,
 		atk:           atk,
+		baseATK:       atk,
 		tag:           "",
 		legalMoves:    append([]pkg.Point(nil), legalMoves...),
 		attackRanges:  append([]pkg.Point(nil), attackRanges...),
@@ -92,12 +98,20 @@ func (e *BasePiece) HP() int {
 	return e.hp
 }
 
+func (e *BasePiece) MaxHP() int {
+	return e.maxHP
+}
+
 func (e *BasePiece) MP() int {
 	return e.mp
 }
 
 func (e *BasePiece) ATK() int {
 	return e.atk
+}
+
+func (e *BasePiece) BaseATK() int {
+	return e.baseATK
 }
 
 func (e *BasePiece) Owner() Player {
@@ -144,8 +158,10 @@ func (e *BasePiece) Copy() MutablePiece {
 		id:             e.id,
 		position:       e.position,
 		hp:             e.hp,
+		maxHP:          e.maxHP,
 		mp:             e.mp,
 		atk:            e.atk,
+		baseATK:        e.baseATK,
 		owner:          e.owner,
 		tag:            e.tag,
 		legalMoves:     append([]pkg.Point(nil), e.legalMoves...),

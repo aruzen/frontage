@@ -1,3 +1,7 @@
+leader 9
+leader 6
+play 2 A7
+skill B7 foresight
 move A6 B6
 end
 end
@@ -5,13 +9,18 @@ move B6 B5
 end
 end
 move B5 B4
+play 7
+play 1 E6
 end
 end
 move B4 B3
+play 1 F6
 end
 end
 move B3 B2
 end
+attack A2 B2
 end
+play 7 B2 B2
 move B2 B1
 end

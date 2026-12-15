@@ -15,7 +15,8 @@ typedef enum {
 	MATERIAL_PALEO,
 	MATERIAL_MELO,
 	MATERIAL_ALLEGRO,
-	MATERIAL_FAITH
+	MATERIAL_FAITH,
+	MATERIAL_PRIMA
 } Material;
 
 typedef struct {

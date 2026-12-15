@@ -14,6 +14,7 @@ func EnumerateEffectAction() []logic.EffectAction {
 		PieceDeathByAttackAction{},
 		PieceDeathByInvasionAction{},
 		PieceHPIncreaseAction{},
+		PieceHealAction{},
 		PieceHPDecreaseAction{},
 		PieceHPFixAction{},
 		PieceMPIncreaseAction{},
@@ -22,5 +23,6 @@ func EnumerateEffectAction() []logic.EffectAction {
 		PieceATKIncreaseAction{},
 		PieceATKDecreaseAction{},
 		PieceATKFixAction{},
+		PieceRefreshAction{},
 	}
 }

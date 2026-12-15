@@ -44,6 +44,9 @@ func TestSummonUsesCardAfterEarlierEffects(t *testing.T) {
 				if piece.HP() != 5 || piece.MP() != 5 || piece.ATK() != 5 {
 					t.Errorf("summoned HP/MP/ATK = %d/%d/%d; want 5/5/5", piece.HP(), piece.MP(), piece.ATK())
 				}
+				if piece.MaxHP() != 5 || piece.BaseATK() != 5 {
+					t.Errorf("summoned MaxHP/BaseATK = %d/%d; want 5/5", piece.MaxHP(), piece.BaseATK())
+				}
 				owner, _ := result.FindPlayer(player.ID())
 				if len(owner.(*model.LocalPlayer).Hand) != 0 {
 					t.Error("summoned card remains in hand")

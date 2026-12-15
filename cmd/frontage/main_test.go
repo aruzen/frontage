@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"frontage/internal/maingame"
@@ -26,7 +27,8 @@ func TestCLICompletesReplays(t *testing.T) {
 			}
 			defer commands.Close()
 			var output bytes.Buffer
-			if err := run(commands, &output, tc.mode, 42, true); err != nil {
+			input := io.MultiReader(strings.NewReader("\ufeff"), commands)
+			if err := run(input, &output, tc.mode, 42, true); err != nil {
 				t.Fatal(err)
 			}
 			decoder := json.NewDecoder(&output)

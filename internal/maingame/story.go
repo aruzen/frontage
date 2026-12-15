@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"frontage/pkg"
+	"frontage/pkg/engine/model"
 )
 
 type Mode string
@@ -18,13 +19,14 @@ const (
 type Phase string
 
 const (
-	BattlePhase   Phase = "battle"
-	RewardPhase   Phase = "reward"
-	BranchPhase   Phase = "branch"
-	MerchantPhase Phase = "merchant"
-	WonPhase      Phase = "won"
-	LostPhase     Phase = "lost"
-	EndedPhase    Phase = "ended"
+	LeaderSelectPhase Phase = "leader_select"
+	BattlePhase       Phase = "battle"
+	RewardPhase       Phase = "reward"
+	BranchPhase       Phase = "branch"
+	MerchantPhase     Phase = "merchant"
+	WonPhase          Phase = "won"
+	LostPhase         Phase = "lost"
+	EndedPhase        Phase = "ended"
 )
 
 type stage struct {
@@ -38,18 +40,21 @@ var stages = [...]stage{{3, eliminate}, {5, siege}, {7, boss}}
 type Rules struct {
 	// IncomeTurnLimit counts each player's own turns per battle. Zero is unlimited.
 	IncomeTurnLimit int
+	MaterialPayment model.MaterialPaymentRules
 }
 
 type Game struct {
-	mode   Mode
-	rules  Rules
-	seed   int64
-	stage  int
-	phase  Phase
-	battle *battle
-	deck   []string
-	gold   int
-	offers []string
+	mode       Mode
+	rules      Rules
+	seed       int64
+	stage      int
+	phase      Phase
+	battle     *battle
+	leaders    [2]leaderDefinition
+	selectSide int
+	deck       []string
+	gold       int
+	offers     []string
 }
 
 func New(mode Mode, seed int64) (*Game, error) {
@@ -60,27 +65,33 @@ func NewWithRules(mode Mode, seed int64, rules Rules) (*Game, error) {
 	if rules.IncomeTurnLimit < 0 {
 		return nil, fmt.Errorf("土地収入の手番上限は0以上にしてください")
 	}
-	g := &Game{mode: mode, rules: rules, seed: seed, deck: slices.Clone(starterDeck)}
 	switch mode {
-	case Story:
-		if err := g.beginStage(false); err != nil {
-			return nil, err
-		}
-	case CTF:
-		g.battle = newBattle(7, flag, [2][]string{starterDeck, starterDeck}, g.stream(0), rules)
-		for side, row := range []int{5, 1} {
-			for _, column := range []int{0, 6} {
-				addBattleUnit(g.battle, side, "guard", pkg.Point{X: column, Y: row})
-			}
-		}
-		g.phase = BattlePhase
-		if err := g.battle.startTurn(); err != nil {
-			return nil, err
-		}
+	case Story, CTF:
+		return &Game{mode: mode, rules: rules, seed: seed, phase: LeaderSelectPhase}, nil
 	default:
 		return nil, fmt.Errorf("未対応のモード %q", mode)
 	}
-	return g, nil
+}
+
+func (g *Game) chooseLeader(index int) error {
+	g.leaders[g.selectSide] = leaderDefinitions[index]
+	if g.mode == Story {
+		g.deck = startingDeck(g.leaders[0].material)
+		return g.beginStage(false)
+	}
+	if g.selectSide == 0 {
+		g.selectSide = 1
+		return nil
+	}
+	decks := [2][]string{startingDeck(g.leaders[0].material), startingDeck(g.leaders[1].material)}
+	g.battle = newBattle(7, flag, decks, g.stream(0), g.rules, g.leaders)
+	for side, row := range []int{5, 1} {
+		for _, column := range []int{0, 6} {
+			addBattleUnit(g.battle, side, factionCards[g.leaders[side].material][0].Key, pkg.Point{X: column, Y: row})
+		}
+	}
+	g.phase = BattlePhase
+	return g.battle.startTurn()
 }
 
 func (g *Game) stream(offset int64) *rand.Rand {
@@ -90,22 +101,26 @@ func (g *Game) stream(offset int64) *rand.Rand {
 func (g *Game) beginStage(prayer bool) error {
 	spec := stages[g.stage]
 	random := g.stream(0)
-	enemies := []string{"guard", "field", "repair"}
+	enemies := []string{"aether_warden", landKey(model.AETHER), "aether_haven"}
 	if spec.goal != eliminate {
-		enemies = append(enemies, "archer", "bolt")
+		enemies = append(enemies, "aether_archon", "aether_radiance")
 	}
-	b := newBattle(spec.size, spec.goal, [2][]string{g.deck, enemies}, random, g.rules)
+	b := newBattle(spec.size, spec.goal, [2][]string{g.deck, enemies}, random, g.rules, g.leaders)
 	if old := g.battle; old != nil {
-		b.setSupply(0, min(carrySupply, old.supply(0)))
-		if prayer {
-			b.setSupply(0, b.supply(0)+2)
+		carry := old.player(0).Materials()
+		for material, amount := range carry {
+			carry[material] = min(carrySupply, amount)
 		}
+		if prayer {
+			carry[b.primary[0]] += 2
+		}
+		b.player(0).SetMaterials(carry)
 		b.carryTerritory(old)
 	}
 	x := []int{0, spec.size - 1}[random.Intn(2)]
-	addBattleUnit(b, 1, "archer", pkg.Point{X: x, Y: 0})
+	addBattleUnit(b, 1, "aether_archon", pkg.Point{X: x, Y: 0})
 	if spec.goal != eliminate {
-		addBattleUnit(b, 1, "guard", pkg.Point{X: spec.size - 1 - x, Y: 1})
+		addBattleUnit(b, 1, "aether_warden", pkg.Point{X: spec.size - 1 - x, Y: 1})
 	}
 	if err := b.startTurn(); err != nil {
 		return err
@@ -116,7 +131,7 @@ func (g *Game) beginStage(prayer bool) error {
 
 func (b *battle) carryTerritory(old *battle) {
 	// Replace the default player-side land with the original home territory.
-	delete(b.lands, pkg.Point{X: 0, Y: b.size() - 1})
+	delete(b.lands, b.leaderStart(0))
 	offset := b.size() - old.size()
 	translate := func(p pkg.Point) pkg.Point {
 		return pkg.Point{X: p.X + offset/2, Y: p.Y + offset}
@@ -125,6 +140,10 @@ func (b *battle) carryTerritory(old *battle) {
 		if tile.Side == 0 && old.home(p, 0) {
 			b.lands[translate(p)] = tile
 		}
+	}
+	if leader, alive := old.board.GetPiece(old.leaders[0]); alive {
+		nextLeader, _ := b.board.GetPiece(b.leaders[0])
+		b.board.SetPiece(translate(leader.Position()), nextLeader)
 	}
 	for y := range old.size() {
 		for x := range old.size() {
@@ -136,15 +155,67 @@ func (b *battle) carryTerritory(old *battle) {
 	}
 }
 
-func (g *Game) makeOffers(offset int64) []string {
-	pool := slices.Clone(rewardPool)
-	g.stream(offset).Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
-	return pool[:3]
+func (g *Game) makeOffers(phase Phase) []string {
+	cards := factionCards[g.leaders[0].material]
+	pool := make([]string, 0, len(cards))
+	for _, card := range cards {
+		pool = append(pool, card.Key)
+	}
+	offset := int64(1)
+	if phase == MerchantPhase {
+		offset = 2
+	}
+	random := g.stream(offset)
+	random.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
+	if phase == MerchantPhase {
+		offers := pool
+		for _, site := range materialLands {
+			offers = append(offers, landKey(site.material))
+		}
+		return append(offers, terrainCards...)
+	}
+	available := make(map[model.Material]bool)
+	for _, key := range g.deck {
+		if material := cardDefinitions[key].produces; material != nil {
+			available[material] = true
+		}
+	}
+	for point, tile := range g.battle.lands {
+		if tile.Side == 0 && g.battle.home(point, 0) {
+			available[tile.Material] = true
+		}
+	}
+	offers := pool[:2:2]
+	var compatible []string
+	for _, key := range terrainCards {
+		if !slices.ContainsFunc(cardDefinitions[key].landTypes, func(material model.Material) bool {
+			return !available[material]
+		}) {
+			compatible = append(compatible, key)
+		}
+	}
+	if len(compatible) > 0 {
+		offers = append(offers, compatible[random.Intn(len(compatible))])
+	}
+	var newLands []string
+	for _, material := range model.EnumerateMaterial() {
+		if !available[material] {
+			newLands = append(newLands, landKey(material))
+		}
+	}
+	if len(newLands) > 0 {
+		offers = append(offers, newLands[random.Intn(len(newLands))])
+	}
+	return offers
 }
 
 func (g *Game) LegalCommands() []Command {
 	commands := make([]Command, 0)
 	switch g.phase {
+	case LeaderSelectPhase:
+		for i := range leaderDefinitions {
+			commands = append(commands, Command{Kind: "leader", Index: i})
+		}
 	case BattlePhase:
 		return g.battle.legal()
 	case RewardPhase:
@@ -198,6 +269,8 @@ func (g *Game) apply(command Command) error {
 		return fmt.Errorf("現在の段階ではその操作はできません")
 	}
 	switch g.phase {
+	case LeaderSelectPhase:
+		return g.chooseLeader(command.Index)
 	case RewardPhase:
 		if command.Kind == "reward" {
 			g.deck = append(g.deck, g.offers[command.Index])
@@ -209,7 +282,7 @@ func (g *Game) apply(command Command) error {
 		}
 	case BranchPhase:
 		if command.Kind == "merchant" {
-			g.phase, g.offers = MerchantPhase, g.makeOffers(2)
+			g.phase, g.offers = MerchantPhase, g.makeOffers(MerchantPhase)
 			return nil
 		}
 		g.stage++
@@ -240,7 +313,7 @@ func (g *Game) finishBattle() {
 	switch g.battle.winner {
 	case 0:
 		g.gold++
-		g.phase, g.offers = RewardPhase, g.makeOffers(1)
+		g.phase, g.offers = RewardPhase, g.makeOffers(RewardPhase)
 	case 1:
 		g.phase = LostPhase
 	}

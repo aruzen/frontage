@@ -17,7 +17,7 @@ int main(int argc, char** argv)
     if (argc != 2) {
         return 1;
     }
-    assert(FrontageGameAPIVersion() == 1);
+    assert(FrontageGameAPIVersion() == 2);
     char invalid_mode[] = "invalid";
     assert(FrontageCreateGame(invalid_mode, 42) == 0);
     const auto game = FrontageCreateGame(argv[1], 42);

@@ -36,6 +36,8 @@ var (
 	ALLEGRO = &material{name: "ALLEGRO", color: color.RGBA{R: 255, G: 170, B: 0, A: 255}, tag: "Material/ALLEGRO"}
 	// 信仰
 	FAITH = &material{name: "FAITH", color: color.RGBA{R: 255, G: 255, B: 255, A: 255}, tag: "Material/FAITH"}
+	// プリマ（ほかのマテリアルの代用）
+	PRIMA = &material{name: "PRIMA", color: color.RGBA{R: 200, G: 175, B: 255, A: 255}, tag: "Material/PRIMA"}
 )
 
 func (m Material) Name() string         { return m.name }
@@ -53,5 +55,5 @@ func (m Materials) Copy() Materials {
 }
 
 func EnumerateMaterial() []Material {
-	return []Material{PYRO, HYDRO, AERO, NATURO, GEO, AETHER, BLOOD, PALEO, MELO, ALLEGRO, FAITH}
+	return []Material{PYRO, HYDRO, AERO, NATURO, GEO, AETHER, BLOOD, PALEO, MELO, ALLEGRO, FAITH, PRIMA}
 }

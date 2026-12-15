@@ -1,6 +1,8 @@
 package maingame
 
 import (
+	"strings"
+
 	"frontage/pkg"
 	"frontage/pkg/engine/impl/card"
 	"frontage/pkg/engine/model"
@@ -22,67 +24,126 @@ const (
 	ctfGateRange  = 2
 )
 
+type cardAbilities uint8
+
+const canConstruct cardAbilities = 1 << iota
+
+var construction = skillDefinition{
+	ID: "build", Name: "建設", Description: "建築家が消え、同じマスに防壁を建てる。",
+	Timing: onActivate, Target: selfTarget, Effect: buildWall, Amount: wallHP, Condition: canBuild,
+	costMaterial: model.GEO, costAmount: buildCost,
+}
+
 type cardKind string
 
 const (
-	unitCard     cardKind = "unit"
-	landCard     cardKind = "land"
-	damageCard   cardKind = "damage"
-	healCard     cardKind = "heal"
-	teleportCard cardKind = "teleport"
+	unitCard      cardKind = "unit"
+	landCard      cardKind = "land"
+	damageCard    cardKind = "damage"
+	healCard      cardKind = "heal"
+	teleportCard  cardKind = "teleport"
+	refreshCard   cardKind = "refresh"
+	drawSpell     cardKind = "draw"
+	compositeCard cardKind = "composite"
 )
 
 type CardDefinition struct {
 	Key   string   `json:"key"`
 	Name  string   `json:"name"`
 	Kind  cardKind `json:"kind"`
-	Cost  int      `json:"cost"`
 	HP    int      `json:"hp,omitempty"`
 	ATK   int      `json:"attack,omitempty"`
 	Range int      `json:"range,omitempty"`
 	Value int      `json:"value,omitempty"`
+
+	materialCost model.Materials
+	landTypes    []model.Material
+	produces     model.Material
+	abilities    cardAbilities
+	unitSkills   []skillDefinition
+	effects      []cardEffect
 }
 
-var cardDefinitions = map[string]CardDefinition{
-	"field":     {Key: "field", Name: "耕作地", Kind: landCard, Value: 1},
-	"quarry":    {Key: "quarry", Name: "採石場", Kind: landCard, Cost: 1, Value: 2},
-	"guard":     {Key: "guard", Name: "衛兵", Kind: unitCard, Cost: 1, HP: 4, ATK: 2, Range: 1},
-	"archer":    {Key: "archer", Name: "射手", Kind: unitCard, Cost: 2, HP: 3, ATK: 2, Range: 2},
-	"architect": {Key: "architect", Name: "建築家", Kind: unitCard, Cost: 2, HP: 3, ATK: 1, Range: 1},
-	"knight":    {Key: "knight", Name: "騎士", Kind: unitCard, Cost: 3, HP: 6, ATK: 3, Range: 1},
-	"bolt":      {Key: "bolt", Name: "雷撃", Kind: damageCard, Cost: 2, Value: 3},
-	"meteor":    {Key: "meteor", Name: "流星", Kind: damageCard, Cost: 3, Value: 5},
-	"repair":    {Key: "repair", Name: "修復", Kind: healCard, Cost: 1, Value: 3},
-	"gate":      {Key: "gate", Name: "転移門", Kind: teleportCard, Cost: 1},
+var materialLands = []struct {
+	material model.Material
+	name     string
+}{
+	{model.AETHER, "暁光の庭"},
+	{model.PYRO, "火山帯"},
+	{model.HYDRO, "水源地"},
+	{model.AERO, "風の高原"},
+	{model.NATURO, "原生林"},
+	{model.GEO, "岩石台地"},
+	{model.BLOOD, "緋色の湿原"},
+	{model.PALEO, "古代遺跡"},
+	{model.MELO, "未来観測所"},
+	{model.ALLEGRO, "誓約の砦"},
+	{model.FAITH, "聖域"},
+	{model.PRIMA, "プリマの泉"},
 }
 
-var starterDeck = []string{"field", "field", "guard", "guard", "archer", "archer", "architect", "architect", "bolt", "bolt", "repair", "gate"}
-var rewardPool = []string{"quarry", "knight", "meteor", "archer", "architect", "repair", "gate"}
+func landKey(material model.Material) string {
+	return "land_" + strings.ToLower(material.Name())
+}
 
-type constructionSkill struct{}
+var cardDefinitions = makeCardDefinitions()
 
-func (constructionSkill) Tag() model.SkillTag { return "build" }
+func makeCardDefinitions() map[string]CardDefinition {
+	definitions := map[string]CardDefinition{
+		"ember_treant": {Key: "ember_treant", Name: "焔樹の番人", Kind: unitCard, HP: 5, ATK: 3, Range: 1,
+			materialCost: model.Materials{model.PYRO: 1, model.NATURO: 1}, landTypes: []model.Material{model.PYRO, model.NATURO}},
+		"mist_gate": {Key: "mist_gate", Name: "霧渡り", Kind: teleportCard,
+			materialCost: model.Materials{model.HYDRO: 1, model.AERO: 1}, landTypes: []model.Material{model.HYDRO, model.AERO}},
+		"sanctuary_golem": {Key: "sanctuary_golem", Name: "聖岩の巨兵", Kind: unitCard, HP: 7, ATK: 3, Range: 1,
+			materialCost: model.Materials{model.GEO: 1, model.FAITH: 1}, landTypes: []model.Material{model.GEO, model.FAITH}},
+		"blood_oath": {Key: "blood_oath", Name: "血盟の一撃", Kind: damageCard, Value: 5,
+			materialCost: model.Materials{model.BLOOD: 1, model.ALLEGRO: 1}, landTypes: []model.Material{model.BLOOD, model.ALLEGRO}},
+		"time_mender": {Key: "time_mender", Name: "時の修復", Kind: healCard, Value: 5,
+			materialCost: model.Materials{model.PALEO: 1, model.MELO: 1}, landTypes: []model.Material{model.PALEO, model.MELO}},
+		"prima_beacon": {Key: "prima_beacon", Name: "原光の標", Kind: damageCard, Value: 4,
+			materialCost: model.Materials{model.PRIMA: 1, model.AETHER: 1}, landTypes: []model.Material{model.PRIMA, model.AETHER}},
+		"triune_guard": {Key: "triune_guard", Name: "三領の守護者", Kind: unitCard, HP: 7, ATK: 4, Range: 1,
+			materialCost: model.Materials{model.AETHER: 1, model.PYRO: 1, model.NATURO: 1}, landTypes: []model.Material{model.AETHER, model.PYRO, model.NATURO}},
+	}
+	for _, site := range materialLands {
+		key := landKey(site.material)
+		definitions[key] = CardDefinition{Key: key, Name: site.name, Kind: landCard, Value: 1, produces: site.material}
+	}
+	for material, cards := range factionCards {
+		for _, entry := range cards {
+			def := entry.CardDefinition
+			def.materialCost = model.Materials{material: entry.price}
+			definitions[def.Key] = def
+		}
+	}
+	return definitions
+}
+
+var terrainCards = []string{"ember_treant", "mist_gate", "sanctuary_golem", "blood_oath", "time_mender", "prima_beacon", "triune_guard"}
+
+func (d CardDefinition) skills() []model.Skill {
+	var skills []model.Skill
+	for _, skill := range d.unitSkills {
+		skills = append(skills, skill)
+	}
+	if d.abilities&canConstruct != 0 {
+		skills = append(skills, construction)
+	}
+	return skills
+}
 
 func makeCard(key string) model.Card {
 	def := cardDefinitions[key]
-	base := model.NewBaseCard(pkg.LocalizeTag(key), model.Materials{model.AETHER: def.Cost})
+	base := model.NewBaseCard(pkg.LocalizeTag(key), def.materialCost)
 	if def.Kind != unitCard {
 		return base
 	}
-	var skills []model.Skill
-	if key == "architect" {
-		skills = []model.Skill{constructionSkill{}}
-	}
-	return card.NewBasePiece(base, def.HP, 0, def.ATK, offsets(1), offsets(def.Range), skills...)
+	return card.NewBasePiece(base, def.HP, 0, def.ATK, offsets(1), offsets(def.Range), def.skills()...)
 }
 
 func addBattleUnit(b *battle, side int, key string, point pkg.Point) {
 	def := cardDefinitions[key]
-	var skills []model.Skill
-	if key == "architect" {
-		skills = []model.Skill{constructionSkill{}}
-	}
-	piece := model.NewBasePiece(uuid.New(), b.player(side), point, def.HP, 0, def.ATK, offsets(1), offsets(def.Range), skills...)
+	piece := model.NewBasePiece(uuid.New(), b.player(side), point, def.HP, 0, def.ATK, offsets(1), offsets(def.Range), def.skills()...)
 	piece.SetLocalizeTag(pkg.LocalizeTag(key))
 	b.board.SetPiece(point, piece)
 }

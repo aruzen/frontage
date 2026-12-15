@@ -11,6 +11,7 @@ import (
 type Command struct {
 	Kind   string
 	Index  int // Zero-based hand, offer, or deck index.
+	Skill  string
 	Points []pkg.Point
 }
 
@@ -22,7 +23,7 @@ func ParseCommand(text string) (Command, error) {
 	c := Command{Kind: fields[0]}
 	args := fields[1:]
 	switch c.Kind {
-	case "reward", "buy", "remove", "play":
+	case "leader", "reward", "buy", "remove", "play":
 		if len(args) == 0 {
 			return Command{}, fmt.Errorf("%s に番号を指定してください", c.Kind)
 		}
@@ -35,10 +36,11 @@ func ParseCommand(text string) (Command, error) {
 			return Command{}, fmt.Errorf("%s に追加の引数は不要です", c.Kind)
 		}
 	case "skill":
-		if len(args) != 2 || args[1] != "build" {
-			return Command{}, fmt.Errorf("skill B4 build の形式で指定してください")
+		if len(args) != 2 && len(args) != 3 {
+			return Command{}, fmt.Errorf("skill 発動元 スキル名 [対象] の形式で指定してください")
 		}
-		args = args[:1]
+		c.Skill = args[1]
+		args = append(args[:1], args[2:]...)
 	case "move", "attack":
 		if len(args) != 2 {
 			return Command{}, fmt.Errorf("%s に出発点と対象を指定してください", c.Kind)
@@ -67,14 +69,14 @@ func PointName(p pkg.Point) string { return fmt.Sprintf("%c%d", 'A'+p.X, p.Y+1) 
 func (c Command) String() string {
 	parts := []string{c.Kind}
 	switch c.Kind {
-	case "play", "reward", "buy", "remove":
+	case "play", "leader", "reward", "buy", "remove":
 		parts = append(parts, strconv.Itoa(c.Index+1))
 	}
-	for _, p := range c.Points {
+	for i, p := range c.Points {
 		parts = append(parts, PointName(p))
-	}
-	if c.Kind == "skill" {
-		parts = append(parts, "build")
+		if c.Kind == "skill" && i == 0 {
+			parts = append(parts, c.Skill)
+		}
 	}
 	return strings.Join(parts, " ")
 }

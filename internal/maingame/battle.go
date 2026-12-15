@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand"
+	"slices"
 
 	"frontage/pkg"
 	"frontage/pkg/engine/impl/action/card_action"
@@ -29,8 +30,9 @@ const (
 const ongoing, draw = -1, 2
 
 type land struct {
-	Side   int `json:"side"`
-	Income int `json:"income"`
+	Side     int
+	Income   int
+	Material model.Material
 }
 
 // Walls are values because the board shares structure definitions across copies.
@@ -47,6 +49,7 @@ type battle struct {
 	rules      Rules
 	goal       objective
 	lands      map[pkg.Point]land
+	primary    [2]model.Material
 	leaders    [2]uuid.UUID
 	ownTurns   [2]int
 	built      [2]int
@@ -54,17 +57,28 @@ type battle struct {
 	winner     int
 }
 
-func newBattle(size int, goal objective, decks [2][]string, random *rand.Rand, rules Rules) *battle {
+func newBattle(size int, goal objective, decks [2][]string, random *rand.Rand, rules Rules, factions [2]leaderDefinition) *battle {
 	register.Init()
 	var players [2]model.Player
+	var primary [2]model.Material
 	for side, keys := range decks {
+		primary[side] = factions[side].material
+		if primary[side] == nil {
+			primary[side] = model.AETHER
+		}
 		cards := make(model.Cards, len(keys))
 		for i, key := range keys {
 			cards[i] = makeCard(key)
 		}
 		random.Shuffle(len(cards), func(i, j int) { cards[i], cards[j] = cards[j], cards[i] })
+		opening := len(cards) - min(openingHand, len(cards))
+		if factions[side].material != nil && !slices.ContainsFunc(cards[opening:], isUnitCard) {
+			if unit := slices.IndexFunc(cards[:opening], isUnitCard); unit >= 0 {
+				cards[opening], cards[unit] = cards[unit], cards[opening]
+			}
+		}
 		player := model.NewLocalPlayer(uuid.New(), cards, nil)
-		player.SetMaterials(model.Materials{model.AETHER: initialSupply})
+		player.SetMaterials(model.Materials{primary[side]: initialSupply})
 		for range min(openingHand, len(cards)) {
 			last := len(player.MainDeck) - 1
 			player.Hand = append(player.Hand, player.MainDeck[last])
@@ -74,11 +88,15 @@ func newBattle(size int, goal objective, decks [2][]string, random *rand.Rand, r
 	}
 	b := &battle{
 		board: model.NewBoard(model.NewBoardInfo(pkg.Size{Width: size, Height: size}, model.GENERATION_STRATEGY_CHAIN), players),
-		goal:  goal, lands: make(map[pkg.Point]land), winner: ongoing,
+		goal:  goal, lands: make(map[pkg.Point]land), winner: ongoing, primary: primary,
 		rules: rules,
 	}
 	for side, y := range []int{size - 1, 0} {
-		b.lands[pkg.Point{X: 0, Y: y}] = land{Side: side, Income: 1}
+		if factions[side].material != nil {
+			b.placeLeader(side, factions[side])
+			continue
+		}
+		b.lands[pkg.Point{X: 0, Y: y}] = land{Side: side, Income: 1, Material: model.AETHER}
 		if goal == flag || side == 1 && goal == eliminate {
 			continue
 		}
@@ -95,14 +113,31 @@ func newBattle(size int, goal objective, decks [2][]string, random *rand.Rand, r
 	return b
 }
 
+func isUnitCard(instance model.Card) bool {
+	return cardDefinitions[string(instance.LocalizeTag())].Kind == unitCard
+}
+
 func (b *battle) size() int { return b.board.Size().Width }
 func (b *battle) side() int { return b.board.Phase() }
 func (b *battle) player(side int) *model.LocalPlayer {
 	return b.board.Players()[side].(*model.LocalPlayer)
 }
-func (b *battle) supply(side int) int { return b.player(side).Materials()[model.AETHER] }
+func (b *battle) supply(side int) int { return b.player(side).Materials()[b.primary[side]] }
 func (b *battle) setSupply(side, amount int) {
-	b.player(side).SetMaterials(model.Materials{model.AETHER: min(maxSupply, amount)})
+	player := b.player(side)
+	materials := player.Materials()
+	materials[b.primary[side]] = min(maxSupply, amount)
+	player.SetMaterials(materials)
+}
+
+func (b *battle) pay(side int, cost model.Materials) error {
+	player := b.player(side)
+	remaining, ok := player.Materials().Pay(cost, b.rules.MaterialPayment)
+	if !ok {
+		return errors.New("資材が足りません")
+	}
+	player.SetMaterials(remaining)
+	return nil
 }
 func (b *battle) validPoint(p pkg.Point) bool {
 	return p.X >= 0 && p.Y >= 0 && p.X < b.size() && p.Y < b.size() && (b.goal != flag || p.X != b.size()/2)
@@ -164,16 +199,14 @@ func (b *battle) execute(c Command) error {
 			return err
 		}
 	case "skill":
-		point := c.Points[0]
-		b.setSupply(side, b.supply(side)-buildCost)
-		b.board.RemovePiece(point)
-		b.board.SetStructure(point, wall{id: uuid.New(), side: side, hp: wallHP})
-		b.built[side]++
+		if err := b.useSkill(c); err != nil {
+			return err
+		}
 	case "end":
 		b.endedTurns++
 		if b.goal == siege || b.goal == flag {
 			occupant := b.piece(b.castle(side))
-			if occupant != nil && b.owner(occupant) == side && !isLeader(occupant) && (b.goal == flag || side == 0) {
+			if occupant != nil && b.owner(occupant) == side && !b.isLeader(occupant) && (b.goal == flag || side == 0) {
 				b.winner = side
 			}
 		}
@@ -196,13 +229,20 @@ func (b *battle) startTurn() error {
 	side := b.side()
 	b.ownTurns[side]++
 	if limit := b.rules.IncomeTurnLimit; limit == 0 || b.ownTurns[side] <= limit {
-		income := 0
+		player := b.player(side)
+		materials := player.Materials()
 		for _, tile := range b.lands {
 			if tile.Side == side {
-				income += tile.Income
+				materials[tile.Material] = min(maxSupply, materials[tile.Material]+tile.Income)
 			}
 		}
-		b.setSupply(side, b.supply(side)+income)
+		player.SetMaterials(materials)
+		if err := b.triggerSkills(onLandIncome, side); err != nil {
+			return err
+		}
+	}
+	if err := b.triggerSkills(onTurnStart, side); err != nil {
+		return err
 	}
 	for _, column := range b.board.Entities() {
 		for _, p := range column {
@@ -211,15 +251,25 @@ func (b *battle) startTurn() error {
 			}
 		}
 	}
+	if b.ownTurns[side] > 1 {
+		return b.drawCards(side, 1)
+	}
+	return nil
+}
+
+func (b *battle) drawCards(side, amount int) error {
 	player := b.player(side)
-	if b.ownTurns[side] > 1 && len(player.Hand) < handLimit && len(player.MainDeck) > 0 {
-		return b.effect(player_action.DrawMainDeckAction{}, player_action.NewDrawActionState(player))
+	for range min(amount, handLimit-len(player.Hand), len(player.MainDeck)) {
+		if err := b.effect(player_action.DrawMainDeckAction{}, player_action.NewDrawActionState(player)); err != nil {
+			return err
+		}
+		player = b.player(side)
 	}
 	return nil
 }
 
 func (b *battle) checkOutcome() {
-	if b.goal == flag {
+	if b.winner != ongoing {
 		return
 	}
 	if _, alive := b.board.GetPiece(b.leaders[0]); !alive {
@@ -236,7 +286,7 @@ func (b *battle) checkOutcome() {
 			}
 		}
 		b.winner = 0
-	case boss:
+	case boss, flag:
 		if _, alive := b.board.GetPiece(b.leaders[1]); !alive {
 			b.winner = 0
 		}
@@ -266,7 +316,14 @@ func (b *battle) play(c Command) error {
 	player := b.player(side)
 	instance := player.Hand[c.Index]
 	def := cardDefinitions[string(instance.LocalizeTag())]
-	b.setSupply(side, b.supply(side)-def.Cost)
+	if err := b.pay(side, instance.PlayCost()); err != nil {
+		return err
+	}
+	if def.Kind == drawSpell {
+		player.Hand.RemoveById(instance.Id())
+		player.Graveyard = append(player.Graveyard, instance.CardCopy())
+		return b.drawCards(side, def.Value)
+	}
 	target := c.Points[len(c.Points)-1]
 	if def.Kind == unitCard {
 		state := card_action.NewPieceSummonActionState(player, model.DECK_TYPE_HAND, instance.(card.Piece), target)
@@ -280,36 +337,59 @@ func (b *battle) play(c Command) error {
 	player.Graveyard = append(player.Graveyard, instance.CardCopy())
 	switch def.Kind {
 	case landCard:
-		b.lands[target] = land{Side: side, Income: def.Value}
+		b.lands[target] = land{Side: side, Income: def.Value, Material: def.produces}
 		b.built[side]++
 	case damageCard:
 		return b.changeHP(target, -def.Value)
 	case healCard:
 		return b.changeHP(target, def.Value)
+	case compositeCard:
+		return b.playCompositeCard(def, c)
 	case teleportCard:
 		return b.move(c.Points[0], target, 0)
+	case refreshCard:
+		return b.perform(piece_action.PieceRefreshAction{}, pieceEffectArgs(b.piece(target), 0))
 	}
 	return nil
 }
 
 func (b *battle) move(from, to pkg.Point, cost int) error {
-	return b.perform(piece_action.PieceMoveAction{}, map[string]interface{}{
+	if err := b.validateMoveSkills(b.piece(from), to); err != nil {
+		return err
+	}
+	action, state := b.moveEffect(from, to, cost)
+	return b.effect(action, state)
+}
+
+func (b *battle) moveEffect(from, to pkg.Point, cost int) (piece_action.PieceMoveAction, logic.ActionState) {
+	action := piece_action.PieceMoveAction{}
+	return action, action.MakeState(b.board, map[string]interface{}{
 		"piece_id": b.piece(from).Id().String(), "from": pkg.PointToMap(from), "to": pkg.PointToMap(to), "action_cost": cost,
 	})
 }
 
+func pieceEffectArgs(piece model.Piece, amount int) map[string]interface{} {
+	return map[string]interface{}{"piece_id": piece.Id().String(), "value": amount}
+}
+
+func (b *battle) effectDamage(piece model.Piece, amount int) int {
+	return max(0, amount+b.damageModifier(onEffectDamage, piece.Position(), b.owner(piece)))
+}
+
 func (b *battle) attack(from, to pkg.Point) error {
 	actor := b.piece(from)
-	if b.piece(to) != nil {
+	damage := max(0, actor.ATK()+b.damageModifier(beforeAttack, from, b.owner(actor)))
+	if target := b.piece(to); target != nil {
+		damage = max(0, damage+b.damageModifier(onAttackDamage, to, b.owner(target)))
 		if err := b.perform(piece_action.PieceAttackAction{}, map[string]interface{}{
-			"piece_id": actor.Id().String(), "point": pkg.PointToMap(to), "value": actor.ATK(), "action_cost": 1,
+			"piece_id": actor.Id().String(), "point": pkg.PointToMap(to), "value": damage, "action_cost": 1,
 		}); err != nil {
 			return err
 		}
 		return b.removeDead(to)
 	}
 	actor.(model.MutablePiece).SetUsedActionCost(actor.UsedActionCost() + 1)
-	return b.changeHP(to, -actor.ATK())
+	return b.changeHP(to, -damage)
 }
 
 func (b *battle) changeHP(point pkg.Point, delta int) error {
@@ -323,36 +403,30 @@ func (b *battle) changeHP(point pkg.Point, delta int) error {
 		return nil
 	}
 	p := b.piece(point)
-	var action logic.EffectAction = piece_action.PieceHPIncreaseAction{}
-	value := min(delta, maxHP(p)-p.HP())
+	var action logic.EffectAction = piece_action.PieceHealAction{}
+	value := delta
 	if delta < 0 {
 		action = piece_action.PieceHPDecreaseAction{}
-		value = -delta
+		value = b.effectDamage(p, -delta)
 	}
-	if err := b.perform(action, map[string]interface{}{"piece_id": p.Id().String(), "value": value}); err != nil {
+	if err := b.perform(action, pieceEffectArgs(p, value)); err != nil {
 		return err
 	}
 	return b.removeDead(point)
 }
 
-func isLeader(p model.Piece) bool {
-	return p.LocalizeTag() == "leader" || p.LocalizeTag() == "boss"
-}
-
-func maxHP(p model.Piece) int {
-	switch p.LocalizeTag() {
-	case "leader":
-		return leaderHP
-	case "boss":
-		return bossHP
-	}
-	return cardDefinitions[string(p.LocalizeTag())].HP
+func (b *battle) isLeader(p model.Piece) bool {
+	return p.Id() == b.leaders[0] || p.Id() == b.leaders[1]
 }
 
 func (b *battle) removeDead(point pkg.Point) error {
 	if p := b.piece(point); p != nil && p.HP() <= 0 {
+		owner := b.owner(p)
 		state := piece_action.NewPieceDeathActionState(p)
-		return b.effect(piece_action.PieceDeathAction{}, &state)
+		if err := b.effect(piece_action.PieceDeathAction{}, &state); err != nil {
+			return err
+		}
+		return b.triggerSkills(onAllyDeath, owner)
 	}
 	return nil
 }

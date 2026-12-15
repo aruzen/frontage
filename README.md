@@ -11,7 +11,13 @@ go run ./cmd/frontage -mode story -seed 42
 go run ./cmd/frontage -mode ctf -seed 42
 ```
 
+開始時は `leader 番号` で、12種類の資材を代表するリーダーから1人を選びます。CTFでは両プレイヤーが順に選びます。リーダーはコアとして自分の土地にのみ移動でき、撃破されると敗北します。発動スキルは移動と同じ行動枠を使います。たとえばストーリーで `leader 9` を選び、開幕に `skill B3 foresight` と入力すると、未来のリーダーがカードを1枚引きます。
+
 最初に `legal` を入力すると現在使える操作が表示されます。手札の番号と座標を指定する `play 1 A3`、駒を動かす `move A3 A2`、攻撃する `attack A2 A1`、建築家の `skill A3 build`、手番を終える `end` が使えます。CTFでダメージ・修復のカードを使う場合は、`play 1 B6 B4` のように発動元の味方ユニットと同じ戦線の対象を指定します。CTFの転移は同じ戦線の縦横2マス分までです。
+
+リーダーごとに専用の初期デッキ14枚を使います。コアの下の土地と開始時の資材も、選んだリーダーの資材になります。各デッキには複数効果のカードが1枚入ります。たとえば「潮の帰港」は味方ユニットを転移させてからそのHPを3回復し、「七彩の跳躍」は転移、攻撃力＋1、ドロー1枚の順に処理します。
+
+土地は自分の手番の開始時に、カードに記載された種類の資材を産出します。ストーリーの報酬や商人で他の資材の土地や「焔樹の番人」などの複数種類の土地を要求するカードを追加できます。プリマは資材の支払いに代用でき、召喚や発動に必要な土地は自分で所有する必要があります。
 
 Windows x64でCLIと本編C APIをビルドするには、Go・Zig・Visual StudioのC++ツールを用意して実行します。
 
@@ -24,7 +30,7 @@ Windows x64でCLIと本編C APIをビルドするには、Go・Zig・Visual Stud
 
 | C API | 使い方 |
 | --- | --- |
-| `FrontageGameAPIVersion()` | コマンドとJSONの契約のバージョンを返します。初版は1です。 |
+| `FrontageGameAPIVersion()` | コマンドとJSONの契約のバージョンを返します。リーダー選択に対応する版は2です。 |
 | `FrontageCreateGame(mode, seed)` | `story` または `ctf` と64ビットのシードを指定します。失敗時は0です。 |
 | `FrontageGetGameState(handle)` | 状態をUTF-8のJSON文字列で取得します。 |
 | `FrontageApplyGameCommand(handle, command)` | CLIと同じ操作文字列を送り、結果と操作後の状態を取得します。 |
@@ -32,6 +38,14 @@ Windows x64でCLIと本編C APIをビルドするには、Go・Zig・Visual Stud
 | `FrontageCloseGame(handle)` | セッションを破棄します。成功時は0、無効なハンドルは-1です。 |
 
 応答の `ok` を確認し、`state.legal` の操作文字列をそのまま送れます。不正操作では `ok=false` と `error` が返り、状態は保持されます。無効なハンドルの `state` は `null` です。勝者の番号は `state.battle.winner` の0または1で、進行中は-1、引き分けは2です。CTFの `hand` は現在の手番側の手札です。
+
+開戦前は `state.phase` が `leader_select`、`state.battle` が `null` です。`state.select_side` に選択する陣営番号、`state.leader_choices` に候補と固有スキル、`state.leaders` に各陣営の選択結果が入ります。対象を取る発動スキルの形式は `skill 発動元 スキルID 対象` です。
+
+駒・カード・リーダーの `skill_details` には、発動タイミング、対象、射程、効果、効果量、条件、資材コストが入ります。`timing` が `active` のスキルはコマンドで発動し、それ以外は指定されたイベントで適用されます。射程は縦横の距離で、`max_range` が `-1` の効果には固有の射程上限がありません。駒の `max_hp` と `base_attack` は盤面上の駒が持つ基準値、`hp` と `attack` は現在値です。
+
+複数効果カードの `kind` は `composite` です。`effects` に解決順で `effect`・`target`・`amount` が並びます。カード使用時にコストを一度支払い、各効果を汎用Actionの子イベントとして解決します。通常の対象指定は `play 番号 対象`、転移を含むカードやCTFでは `play 番号 発動元 対象` を使います。ドローは山札の残りと手札上限まで行います。
+
+資材の残高は `state.battle.players[].materials`、リーダーの資材は `primary_material`、配置済みの土地の産出種別は `state.battle.cells[].land.material` に入ります。既存の `supply` はAETHERの残高です。各カードの `cost` は支払額の合計、`material_cost` は資材別の支払額、`required_lands` は所有が必要な土地の種別、`produces` は土地カードの産出種別です。`leader_choices[].starter_cards` で各デッキのユニットと魔法を確認できます。ドローカードには座標が不要で、`play 番号` だけで使います。
 
 ビルド後、Visual Studioのx64開発者用PowerShellで `.\tools\test-windows-game.ps1` を実行すると、ストーリー全3戦とCTFをCLIとMSVC経由のDLLで再生し、各操作後のJSONを比較します。
 

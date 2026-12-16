@@ -12,7 +12,7 @@ import (
 )
 
 func fixtureBattle(size int, goal objective) *battle {
-	return newBattle(size, goal, [2][]string{}, rand.New(rand.NewSource(1)), Rules{}, [2]leaderDefinition{})
+	return newBattle(size, goal, [2][]string{}, rand.New(rand.NewSource(1)), Rules{}, [2]leaderDefinition{}, nil)
 }
 
 func battleStep(t *testing.T, b *battle, text string) *battle {

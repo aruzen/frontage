@@ -156,6 +156,14 @@ type State struct {
 }
 
 func (g *Game) Snapshot() State {
+	handSide := 0
+	if g.battle != nil && g.mode != Story {
+		handSide = g.battle.side()
+	}
+	return g.snapshot(handSide, true)
+}
+
+func (g *Game) snapshot(handSide int, includeLegal bool) State {
 	s := State{
 		Mode: g.mode, Seed: g.seed, Phase: g.phase, Gold: g.gold,
 		Choices: make([]CardView, 0, len(g.offers)), Legal: make([]string, 0),
@@ -172,8 +180,10 @@ func (g *Game) Snapshot() State {
 		def := cardDefinitions[key]
 		s.Choices = append(s.Choices, cardView(def, def.materialCost))
 	}
-	for _, c := range g.LegalCommands() {
-		s.Legal = append(s.Legal, c.String())
+	if includeLegal {
+		for _, c := range g.LegalCommands() {
+			s.Legal = append(s.Legal, c.String())
+		}
 	}
 	for side, def := range g.leaders {
 		if def.material != nil {
@@ -195,19 +205,23 @@ func (g *Game) Snapshot() State {
 		}
 	}
 	if g.battle != nil {
-		view := g.battle.view()
+		view := g.battle.viewFor(handSide)
 		s.Battle = &view
 	}
 	return s
 }
 
 func (b *battle) view() BattleView {
+	if b.goal == flag {
+		return b.viewFor(b.side())
+	}
+	return b.viewFor(0)
+}
+
+func (b *battle) viewFor(handSide int) BattleView {
 	view := BattleView{
 		Objective: string(b.goal), Size: b.size(), Turn: b.board.Turn() + 1, ActiveSide: b.side(),
-		Winner: b.winner, Cells: make([]CellView, 0, b.size()*b.size()), Hand: make([]CardView, 0),
-	}
-	if b.goal == flag {
-		view.HandSide = b.side()
+		Winner: b.winner, HandSide: handSide, Cells: make([]CellView, 0, b.size()*b.size()), Hand: make([]CardView, 0),
 	}
 	for side := range view.Players {
 		p := b.player(side)
@@ -218,7 +232,7 @@ func (b *battle) view() BattleView {
 		}
 	}
 	for _, instance := range b.player(view.HandSide).Hand {
-		def := cardDefinitions[string(instance.LocalizeTag())]
+		def, _ := b.catalog.of(instance)
 		view.Hand = append(view.Hand, cardView(def, instance.PlayCost()))
 	}
 	for y := range b.size() {
@@ -233,7 +247,8 @@ func (b *battle) view() BattleView {
 			}
 			if unit := b.piece(p); unit != nil {
 				key := string(unit.LocalizeTag())
-				name := cardDefinitions[key].Name
+				def, _ := b.catalog.find(key)
+				name := def.Name
 				if def, ok := leadersByKey[unit.LocalizeTag()]; ok {
 					name = def.name
 				} else if key == "leader" {

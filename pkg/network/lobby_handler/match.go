@@ -12,7 +12,7 @@ import (
 )
 
 type MatchMakeService interface {
-	MatchMake(ctx context.Context, id uuid.UUID, matchType ndata.MatchType) error
+	MatchMake(ctx context.Context, id uuid.UUID, packet lobby_api.WaitMatchMakePacket) error
 }
 
 type MatchMakeHandler struct {
@@ -29,12 +29,6 @@ func (h *MatchMakeHandler) ServePacket(id uuid.UUID, data []byte) error {
 }
 
 func (h *MatchMakeHandler) ServePacketContext(ctx context.Context, id uuid.UUID, data []byte) error {
-	_, found := h.matchRepo.FindByPlayerID(id)
-	if found {
-		// TODO 失敗パケットを送るべき
-		slog.Error("Already login", "playerID", id)
-		return nil
-	}
 	var packet lobby_api.WaitMatchMakePacket
 	if err := json.Unmarshal(data, &packet); err != nil {
 		return err
@@ -44,5 +38,15 @@ func (h *MatchMakeHandler) ServePacketContext(ctx context.Context, id uuid.UUID,
 	default:
 		return fmt.Errorf("invalid match type: %d", packet.Type)
 	}
-	return h.service.MatchMake(ctx, id, packet.Type)
+	if h.matchRepo != nil {
+		if _, found := h.matchRepo.FindByPlayerID(id); found && packet.Type != ndata.PvP {
+			slog.Error("Already login", "playerID", id)
+			return nil
+		}
+	}
+	err := h.service.MatchMake(ctx, id, packet)
+	if err != nil && packet.Type == ndata.PvP && ctx.Err() == nil {
+		repository.SendPacket(id, lobby_api.MatchRejectedPacket{Error: err.Error()})
+	}
+	return err
 }

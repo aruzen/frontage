@@ -41,7 +41,7 @@ func TestEveryLeaderStartsWithAPlayableFactionDeck(t *testing.T) {
 				t.Fatalf("starter deck has %d composite cards, want 1", composites)
 			}
 			if !slices.ContainsFunc(g.LegalCommands(), func(c Command) bool {
-				return c.Kind == "play" && isUnitCard(g.battle.player(0).Hand[c.Index])
+				return c.Kind == "play" && g.battle.catalog.isUnit(g.battle.player(0).Hand[c.Index])
 			}) {
 				t.Fatal("opening hand had no playable unit")
 			}

@@ -25,6 +25,8 @@ const (
 	siege     objective = "siege"
 	boss      objective = "boss"
 	flag      objective = "ctf"
+	duel      objective = "duel"
+	assault   objective = "assault"
 )
 
 const ongoing, draw = -1, 2
@@ -55,9 +57,11 @@ type battle struct {
 	built      [2]int
 	endedTurns int
 	winner     int
+	catalog    cardCatalog
+	castleOnly bool
 }
 
-func newBattle(size int, goal objective, decks [2][]string, random *rand.Rand, rules Rules, factions [2]leaderDefinition) *battle {
+func newBattle(size int, goal objective, decks [2][]string, random *rand.Rand, rules Rules, factions [2]leaderDefinition, catalog cardCatalog) *battle {
 	register.Init()
 	var players [2]model.Player
 	var primary [2]model.Material
@@ -68,18 +72,23 @@ func newBattle(size int, goal objective, decks [2][]string, random *rand.Rand, r
 		}
 		cards := make(model.Cards, len(keys))
 		for i, key := range keys {
-			cards[i] = makeCard(key)
+			def, _ := catalog.find(key)
+			cards[i] = newCard(def)
 		}
 		random.Shuffle(len(cards), func(i, j int) { cards[i], cards[j] = cards[j], cards[i] })
-		opening := len(cards) - min(openingHand, len(cards))
-		if factions[side].material != nil && !slices.ContainsFunc(cards[opening:], isUnitCard) {
-			if unit := slices.IndexFunc(cards[:opening], isUnitCard); unit >= 0 {
+		handSize := openingHand
+		if side == 1 && (goal == flag || goal == duel) {
+			handSize += secondHand
+		}
+		opening := len(cards) - min(handSize, len(cards))
+		if factions[side].material != nil && !slices.ContainsFunc(cards[opening:], catalog.isUnit) {
+			if unit := slices.IndexFunc(cards[:opening], catalog.isUnit); unit >= 0 {
 				cards[opening], cards[unit] = cards[unit], cards[opening]
 			}
 		}
 		player := model.NewLocalPlayer(uuid.New(), cards, nil)
 		player.SetMaterials(model.Materials{primary[side]: initialSupply})
-		for range min(openingHand, len(cards)) {
+		for range min(handSize, len(cards)) {
 			last := len(player.MainDeck) - 1
 			player.Hand = append(player.Hand, player.MainDeck[last])
 			player.MainDeck = player.MainDeck[:last]
@@ -89,7 +98,7 @@ func newBattle(size int, goal objective, decks [2][]string, random *rand.Rand, r
 	b := &battle{
 		board: model.NewBoard(model.NewBoardInfo(pkg.Size{Width: size, Height: size}, model.GENERATION_STRATEGY_CHAIN), players),
 		goal:  goal, lands: make(map[pkg.Point]land), winner: ongoing, primary: primary,
-		rules: rules,
+		rules: rules, catalog: catalog,
 	}
 	for side, y := range []int{size - 1, 0} {
 		if factions[side].material != nil {
@@ -111,10 +120,6 @@ func newBattle(size int, goal objective, decks [2][]string, random *rand.Rand, r
 		b.board.SetPiece(p.Position(), p)
 	}
 	return b
-}
-
-func isUnitCard(instance model.Card) bool {
-	return cardDefinitions[string(instance.LocalizeTag())].Kind == unitCard
 }
 
 func (b *battle) size() int { return b.board.Size().Width }
@@ -204,15 +209,15 @@ func (b *battle) execute(c Command) error {
 		}
 	case "end":
 		b.endedTurns++
-		if b.goal == siege || b.goal == flag {
-			occupant := b.piece(b.castle(side))
-			if occupant != nil && b.owner(occupant) == side && !b.isLeader(occupant) && (b.goal == flag || side == 0) {
+		if target := b.castle(side); (b.goal == flag || side == 0) && b.isCastle(target) {
+			occupant := b.piece(target)
+			if occupant != nil && b.owner(occupant) == side && !b.isLeader(occupant) {
 				b.winner = side
 			}
 		}
 		if b.winner == ongoing && b.endedTurns == turnLimit {
 			b.winner = 1
-			if b.goal == flag {
+			if b.goal == flag || b.goal == duel {
 				b.winner = draw
 			}
 		}
@@ -272,6 +277,22 @@ func (b *battle) checkOutcome() {
 	if b.winner != ongoing {
 		return
 	}
+	if b.goal == assault || b.castleOnly {
+		return
+	}
+	if b.goal == duel {
+		_, alive0 := b.board.GetPiece(b.leaders[0])
+		_, alive1 := b.board.GetPiece(b.leaders[1])
+		switch {
+		case !alive0 && !alive1:
+			b.winner = draw
+		case !alive0:
+			b.winner = 1
+		case !alive1:
+			b.winner = 0
+		}
+		return
+	}
 	if _, alive := b.board.GetPiece(b.leaders[0]); !alive {
 		b.winner = 1
 		return
@@ -315,7 +336,7 @@ func (b *battle) play(c Command) error {
 	side := b.side()
 	player := b.player(side)
 	instance := player.Hand[c.Index]
-	def := cardDefinitions[string(instance.LocalizeTag())]
+	def, _ := b.catalog.of(instance)
 	if err := b.pay(side, instance.PlayCost()); err != nil {
 		return err
 	}

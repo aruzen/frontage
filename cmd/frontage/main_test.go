@@ -28,7 +28,11 @@ func TestCLICompletesReplays(t *testing.T) {
 			defer commands.Close()
 			var output bytes.Buffer
 			input := io.MultiReader(strings.NewReader("\ufeff"), commands)
-			if err := run(input, &output, tc.mode, 42, true); err != nil {
+			game, err := maingame.New(tc.mode, 42)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := run(input, &output, game, true, nil); err != nil {
 				t.Fatal(err)
 			}
 			decoder := json.NewDecoder(&output)

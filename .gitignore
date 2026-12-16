@@ -26,3 +26,8 @@
 /scripts/
 
 worktrees/
+
+# Python training
+rl/.venv/
+rl/runs/
+__pycache__/

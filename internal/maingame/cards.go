@@ -16,6 +16,7 @@ const (
 	buildLimit    = 2
 	turnLimit     = 40
 	openingHand   = 5
+	secondHand    = 1 // extra opening cards for the side that moves second in CTF and duels
 	handLimit     = 8
 	buildCost     = 1
 	wallHP        = 6
@@ -132,17 +133,39 @@ func (d CardDefinition) skills() []model.Skill {
 	return skills
 }
 
-func makeCard(key string) model.Card {
-	def := cardDefinitions[key]
-	base := model.NewBaseCard(pkg.LocalizeTag(key), def.materialCost)
+// cardCatalog holds the cards generated for one battle. Lookups fall back to
+// the implemented cards, so a nil catalog resolves only implemented cards.
+type cardCatalog map[string]CardDefinition
+
+func (c cardCatalog) find(key string) (CardDefinition, bool) {
+	if def, ok := c[key]; ok {
+		return def, true
+	}
+	def, ok := cardDefinitions[key]
+	return def, ok
+}
+
+func (c cardCatalog) of(instance pkg.Localized) (CardDefinition, bool) {
+	return c.find(string(instance.LocalizeTag()))
+}
+
+func (c cardCatalog) isUnit(instance model.Card) bool {
+	def, _ := c.of(instance)
+	return def.Kind == unitCard
+}
+
+func newCard(def CardDefinition) model.Card {
+	base := model.NewBaseCard(pkg.LocalizeTag(def.Key), def.materialCost)
 	if def.Kind != unitCard {
 		return base
 	}
 	return card.NewBasePiece(base, def.HP, 0, def.ATK, offsets(1), offsets(def.Range), def.skills()...)
 }
 
+func makeCard(key string) model.Card { return newCard(cardDefinitions[key]) }
+
 func addBattleUnit(b *battle, side int, key string, point pkg.Point) {
-	def := cardDefinitions[key]
+	def, _ := b.catalog.find(key)
 	piece := model.NewBasePiece(uuid.New(), b.player(side), point, def.HP, 0, def.ATK, offsets(1), offsets(def.Range), def.skills()...)
 	piece.SetLocalizeTag(pkg.LocalizeTag(key))
 	b.board.SetPiece(point, piece)

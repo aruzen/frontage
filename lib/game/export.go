@@ -7,6 +7,7 @@ package main
 import "C"
 
 import (
+	"bytes"
 	"encoding/json"
 	"sync"
 	"unsafe"
@@ -15,8 +16,14 @@ import (
 )
 
 type gameHandle struct {
-	mu   sync.Mutex
-	game *maingame.Game
+	mu     sync.Mutex
+	game   *maingame.Game
+	replay *gameReplay
+}
+
+type gameReplay struct {
+	data     bytes.Buffer
+	recorder *maingame.ReplayRecorder
 }
 
 var games = struct {
@@ -30,7 +37,7 @@ var games = struct {
 //export FrontageGameAPIVersion
 func FrontageGameAPIVersion() C.int { return 2 }
 
-// FrontageCreateGame accepts "story" or "ctf". Zero indicates invalid input.
+// FrontageCreateGame accepts "story", "duel", "siege", or "ctf". Zero indicates invalid input.
 //
 //export FrontageCreateGame
 func FrontageCreateGame(mode *C.char, seed C.int64_t) C.uint64_t {
@@ -69,11 +76,57 @@ func FrontageApplyGameCommand(id C.uint64_t, command *C.char) *C.char {
 	return gameResponse(uint64(id), &text)
 }
 
+func findGame(id uint64) *gameHandle {
+	games.Lock()
+	defer games.Unlock()
+	return games.list[id]
+}
+
+// FrontageStartGameReplay records from the current state. Returns 0 on success.
+//
+//export FrontageStartGameReplay
+func FrontageStartGameReplay(id C.uint64_t) C.int {
+	handle := findGame(uint64(id))
+	if handle == nil {
+		return -1
+	}
+	handle.mu.Lock()
+	defer handle.mu.Unlock()
+	if handle.game == nil {
+		return -1
+	}
+	if handle.replay != nil {
+		return 0
+	}
+	replay := &gameReplay{}
+	recorder, err := maingame.NewReplayRecorder(&replay.data, handle.game.Status().State)
+	if err != nil {
+		return -1
+	}
+	replay.recorder = recorder
+	handle.replay = replay
+	return 0
+}
+
+// FrontageGetGameReplay returns UTF-8 JSON Lines. Release it with FrontageFreeString.
+//
+//export FrontageGetGameReplay
+func FrontageGetGameReplay(id C.uint64_t) *C.char {
+	handle := findGame(uint64(id))
+	if handle == nil {
+		return nil
+	}
+	handle.mu.Lock()
+	defer handle.mu.Unlock()
+	if handle.game == nil || handle.replay == nil {
+		return nil
+	}
+	return C.CString(handle.replay.data.String())
+}
+
 func gameResponse(id uint64, command *string) *C.char {
 	response := maingame.Response{Error: "無効なゲームハンドルです"}
-	games.Lock()
-	handle := games.list[id]
-	games.Unlock()
+	handle := findGame(id)
 	if handle != nil {
 		handle.mu.Lock()
 		if handle.game != nil {
@@ -81,6 +134,11 @@ func gameResponse(id uint64, command *string) *C.char {
 				response = handle.game.Status()
 			} else {
 				response = handle.game.Execute(*command)
+				if response.OK && handle.replay != nil {
+					if err := handle.replay.recorder.Record(*command, response.State); err != nil {
+						handle.replay = nil
+					}
+				}
 			}
 		}
 		handle.mu.Unlock()
@@ -105,6 +163,7 @@ func FrontageCloseGame(id C.uint64_t) C.int {
 	}
 	handle.mu.Lock()
 	handle.game = nil
+	handle.replay = nil
 	handle.mu.Unlock()
 	return 0
 }

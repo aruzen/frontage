@@ -9,7 +9,6 @@ import (
 	"frontage/pkg/network"
 	"frontage/pkg/network/controller"
 	"frontage/pkg/network/controller/pve"
-	"frontage/pkg/network/controller/pvp"
 	"frontage/pkg/network/game_dispatcher"
 	"frontage/pkg/network/lobby_handler"
 	"frontage/pkg/network/lobby_service"
@@ -74,24 +73,18 @@ func systemLoop(ctx context.Context, visitChan chan entryAndExitInfo) {
 
 func lobbyLoop(ctx context.Context, visitChan chan entryAndExitInfo) {
 	matches := matchRepo
+	matchmaking := lobby_service.NewMatchMakeService(matches, pve.RequireContents{
+		ActionRepo: actionRepo,
+		CardRepo:   cardRepo,
+		ActEventDisp: game_dispatcher.NewActEventDispatcher(
+			translator.NewActionResultTranslator(actionRepo),
+			translator.NewActionSummaryTranslator(actionRepo)),
+		GameInitDisp: game_dispatcher.NewGameInitializeDispatcher(),
+	})
 	handlers := controller.LobbyPacketHandlers{
-		MatchMake: lobby_handler.NewMatchMakeHandler(
-			lobby_service.NewMatchMakeService(matches,
-				pvp.RequireContents{CardRepo: cardRepo},
-				pve.RequireContents{
-					ActionRepo: actionRepo,
-					CardRepo:   cardRepo,
-					ActEventDisp: game_dispatcher.NewActEventDispatcher(
-						translator.NewActionResultTranslator(actionRepo),
-						translator.NewActionSummaryTranslator(actionRepo)),
-					GameInitDisp: game_dispatcher.NewGameInitializeDispatcher(),
-				}), matches),
+		MatchMake: lobby_handler.NewMatchMakeHandler(matchmaking, matches),
 	}
 	packetLoop(ctx, visitChan, func(playerCtx context.Context, id uuid.UUID, packet network.UnsolvedPacket) error {
 		return controller.DispatchLobbyPacketContext(playerCtx, handlers, packet.Tag, id, packet.Body)
-	}, func(id uuid.UUID) {
-		if match, ok := matches.FindByPlayerID(id); ok {
-			matches.Remove(match)
-		}
-	})
+	}, matchmaking.CancelWaiting)
 }

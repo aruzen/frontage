@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -15,21 +16,75 @@ import (
 )
 
 func main() {
-	mode := flag.String("mode", "story", "story または ctf")
+	mode := flag.String("mode", "story", "story / duel / siege / ctf")
 	seed := flag.Int64("seed", 42, "ランと山札のシード")
 	jsonOutput := flag.Bool("json", false, "状態を1行ずつJSONで出力")
+	generated := flag.Bool("generated-cards", false, "CTFの両デッキを学習用の生成カードで組む")
+	recordPath := flag.String("record", "", "プレイを指定のリプレイファイルに記録")
+	replayPath := flag.String("replay", "", "指定のリプレイファイルを再生")
+	connect := flag.String("connect", "", "対戦サーバーのアドレス")
+	tlsEnabled := flag.Bool("tls", false, "対戦サーバーへTLSで接続")
+	deckPath := flag.String("deck", "", "オンライン対戦に送るデッキJSONまたはストーリーのリプレイ")
+	starterDeck := flag.Int("starter-deck", 0, "リーダー番号に対応するデッキのカードキーをJSONで出力")
 	flag.Parse()
-	if err := run(os.Stdin, os.Stdout, maingame.Mode(*mode), *seed, *jsonOutput); err != nil {
+	var rules maingame.Rules
+	if *generated {
+		config := maingame.DefaultCardGeneration()
+		rules.CardGeneration = &config
+	}
+	run := func() error {
+		if *starterDeck != 0 {
+			deck, err := maingame.StarterDeck(*starterDeck)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(deck)
+		}
+		if *connect != "" {
+			if *recordPath != "" || *replayPath != "" || *generated {
+				return fmt.Errorf("-connect は -record、-replay、-generated-cards と同時に指定できません")
+			}
+			return runOnline(os.Stdin, os.Stdout, *connect, *tlsEnabled, maingame.Mode(*mode), *deckPath, *jsonOutput)
+		}
+		if *deckPath != "" || *tlsEnabled {
+			return fmt.Errorf("-deck と -tls は -connect と組み合わせてください")
+		}
+		return runCLI(maingame.Mode(*mode), *seed, rules, *jsonOutput, *recordPath, *replayPath)
+	}
+	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(input io.Reader, output io.Writer, mode maingame.Mode, seed int64, jsonOutput bool) error {
-	game, err := maingame.New(mode, seed)
+func runCLI(mode maingame.Mode, seed int64, rules maingame.Rules, jsonOutput bool, recordPath, replayPath string) error {
+	if replayPath != "" {
+		if recordPath != "" {
+			return fmt.Errorf("-record と -replay は同時に指定できません")
+		}
+		file, err := os.Open(replayPath)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		return playReplay(os.Stdin, file, os.Stdout, jsonOutput)
+	}
+	game, err := maingame.NewWithRules(mode, seed, rules)
 	if err != nil {
 		return err
 	}
+	if recordPath == "" {
+		return run(os.Stdin, os.Stdout, game, jsonOutput, nil)
+	}
+	file, err := os.OpenFile(recordPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
+	if err != nil {
+		return err
+	}
+	runErr := run(os.Stdin, os.Stdout, game, jsonOutput, file)
+	return errors.Join(runErr, file.Close())
+}
+
+func run(input io.Reader, output io.Writer, game *maingame.Game, jsonOutput bool, record io.Writer) error {
 	encoder := json.NewEncoder(output)
 	show := func(response maingame.Response) error {
 		if jsonOutput {
@@ -38,14 +93,24 @@ func run(input io.Reader, output io.Writer, mode maingame.Mode, seed int64, json
 		if response.Error != "" {
 			fmt.Fprintln(output, response.Error)
 		}
-		render(output, *response.State)
+		render(output, *response.State, true)
 		return nil
 	}
-	if err := show(game.Status()); err != nil {
+	initial := game.Status()
+	var recorder *maingame.ReplayRecorder
+	if record != nil {
+		var err error
+		recorder, err = maingame.NewReplayRecorder(record, initial.State)
+		if err != nil {
+			return err
+		}
+	}
+	if err := show(initial); err != nil {
 		return err
 	}
 	scanner := bufio.NewScanner(input)
 	firstLine := true
+	var err error
 	for scanner.Scan() {
 		line := scanner.Text()
 		if firstLine {
@@ -66,7 +131,13 @@ func run(input io.Reader, output io.Writer, mode maingame.Mode, seed int64, json
 				fmt.Fprintln(output, strings.Join(legal, " / "))
 			}
 		default:
-			err = show(game.Execute(line))
+			response := game.Execute(line)
+			if recorder != nil && response.OK {
+				if err := recorder.Record(line, response.State); err != nil {
+					return err
+				}
+			}
+			err = show(response)
 		}
 		if err != nil {
 			return err
@@ -75,7 +146,7 @@ func run(input io.Reader, output io.Writer, mode maingame.Mode, seed int64, json
 	return scanner.Err()
 }
 
-func render(out io.Writer, state maingame.State) {
+func render(out io.Writer, state maingame.State, live bool) {
 	if state.Phase == maingame.LeaderSelectPhase {
 		fmt.Fprintf(out, "\nP%d リーダーを選択\n", *state.SelectSide+1)
 		fmt.Fprintln(out, "リーダーは自分の土地にのみ移動できます。")
@@ -91,11 +162,16 @@ func render(out io.Writer, state maingame.State) {
 			}
 			fmt.Fprintf(out, "   初期デッキ %s\n", strings.Join(names, "・"))
 		}
-		fmt.Fprintln(out, "leader 番号")
+		if live {
+			fmt.Fprintln(out, "leader 番号")
+		}
 		return
 	}
 	b := state.Battle
-	objective := map[string]string{"eliminate": "殲滅戦", "siege": "攻城戦", "boss": "ボス戦", "ctf": "CTF"}[b.Objective]
+	objective := map[string]string{
+		"eliminate": "殲滅戦", "siege": "攻城戦", "boss": "ボス戦", "ctf": "CTF",
+		"duel": "1対1", "assault": "対人攻城戦",
+	}[b.Objective]
 	fmt.Fprintf(out, "\n%s %d×%d | 手番 %d | プレイヤー %d\n", objective, b.Size, b.Size, b.Turn, b.ActiveSide+1)
 	for i, player := range b.Players {
 		balance := formatMaterials(player.Materials, "なし")
@@ -126,7 +202,7 @@ func render(out io.Writer, state maingame.State) {
 	}
 	switch state.Phase {
 	case maingame.BattlePhase:
-		if leader := state.Leaders[b.ActiveSide]; leader != nil && leader.Active {
+		if leader := state.Leaders[b.ActiveSide]; live && leader != nil && leader.Active {
 			for _, cell := range b.Cells {
 				if cell.Piece != nil && cell.Piece.Side == b.ActiveSide && cell.Piece.Key == string(leader.Key) {
 					fmt.Fprintf(out, "%s | skill %s %s", leader.SkillName, cell.Position, leader.Skill)
@@ -142,21 +218,31 @@ func render(out io.Writer, state maingame.State) {
 		for i, card := range b.Hand {
 			fmt.Fprintf(out, "%d. %s\n", i+1, describeCard(card))
 		}
-		fmt.Fprintln(out, "legal で合法手を表示")
+		if live {
+			fmt.Fprintln(out, "legal で合法手を表示")
+		}
 	case maingame.RewardPhase, maingame.MerchantPhase:
 		for i, card := range state.Choices {
 			fmt.Fprintf(out, "%d. %s\n", i+1, describeCard(card))
 		}
 		if state.Phase == maingame.MerchantPhase {
-			fmt.Fprintf(out, "金貨%d | buy 番号 / remove 番号 / leave\n", state.Gold)
+			fmt.Fprintf(out, "金貨%d", state.Gold)
+			if live {
+				fmt.Fprint(out, " | buy 番号 / remove 番号 / leave")
+			}
+			fmt.Fprintln(out)
 			for i, card := range state.Deck {
 				fmt.Fprintf(out, "デッキ %d. %s\n", i+1, describeCard(card))
 			}
-		} else {
+		} else if live {
 			fmt.Fprintln(out, "reward 番号 / skip")
 		}
 	case maingame.BranchPhase:
-		fmt.Fprintln(out, "merchant 商人へ / pray 祈りを選ぶ")
+		if live {
+			fmt.Fprintln(out, "merchant 商人へ / pray 祈りを選ぶ")
+		} else {
+			fmt.Fprintln(out, "進路選択")
+		}
 	case maingame.WonPhase:
 		fmt.Fprintln(out, "ラン勝利")
 	case maingame.LostPhase:
@@ -190,7 +276,11 @@ func describeCard(card maingame.CardView) string {
 	case "land":
 		details = append(details, fmt.Sprintf("自分の手番ごとに %s+%d", card.Produces, card.Value))
 	case "unit":
-		details = append(details, fmt.Sprintf("攻撃%d HP%d", card.ATK, card.HP))
+		stats := fmt.Sprintf("攻撃%d HP%d", card.ATK, card.HP)
+		if card.Range > 1 {
+			stats += fmt.Sprintf(" 射程%d", card.Range)
+		}
+		details = append(details, stats)
 	case "damage":
 		details = append(details, fmt.Sprintf("%dダメージ", card.Value))
 	case "heal":

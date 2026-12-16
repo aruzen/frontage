@@ -14,13 +14,16 @@ $library = Join-Path $outputRoot 'frontage-game.lib'
 if ($LASTEXITCODE -ne 0) { throw 'MSVC replay client build failed.' }
 
 $encodingBefore = [Console]::OutputEncoding
+$recordings = New-Item -ItemType Directory -Path (Join-Path $outputRoot ([Guid]::NewGuid().ToString('N')))
 try {
     [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
     foreach ($mode in @('story', 'ctf')) {
         $commands = @('invalid command') + @(Get-Content -LiteralPath (Join-Path $repoRoot "cmd\frontage\testdata\$mode-seed42.txt"))
-        $cliStates = @($commands | & $cli -mode $mode -seed 42 -json)
+        $cliRecording = Join-Path $recordings.FullName "$mode-cli.jsonl"
+        $dllRecording = Join-Path $recordings.FullName "$mode-dll.jsonl"
+        $cliStates = @($commands | & $cli -mode $mode -seed 42 -json -record $cliRecording)
         if ($LASTEXITCODE -ne 0) { throw "CLI replay failed for $mode." }
-        $dllStates = @($commands | & $replay $mode)
+        $dllStates = @($commands | & $replay $mode $dllRecording)
         if ($LASTEXITCODE -ne 0) { throw "DLL replay failed for $mode." }
         if ($cliStates.Count -ne $commands.Count + 1 -or $dllStates.Count -ne $cliStates.Count) {
             throw "Unexpected replay length for $mode."
@@ -36,8 +39,22 @@ try {
         $last = ($dllStates[-1] | ConvertFrom-Json).state
         $expectedPhase = if ($mode -eq 'story') { 'won' } else { 'ended' }
         if ($last.phase -ne $expectedPhase -or $last.battle.winner -ne 0) { throw "Replay did not reach the expected $mode finish." }
-        Write-Host "$mode replay verified ($($commands.Count) commands, CLI and MSVC DLL)"
+        if ((Get-FileHash -LiteralPath $cliRecording).Hash -cne (Get-FileHash -LiteralPath $dllRecording).Hash) {
+            throw "CLI/DLL recording mismatch for $mode."
+        }
+        $frames = @(& $cli -replay $dllRecording -json)
+        if ($LASTEXITCODE -ne 0 -or $frames.Count -ne $commands.Count) { throw "Unexpected replay file length for $mode." }
+        $restored = ($frames[-1] | ConvertFrom-Json).state | ConvertTo-Json -Depth 30 -Compress
+        if ($restored -cne ($last | ConvertTo-Json -Depth 30 -Compress)) { throw "Unexpected playback state for $mode." }
+        Write-Host "$mode replay verified ($($commands.Count) commands, CLI and MSVC DLL recording and playback)"
     }
 } finally {
     [Console]::OutputEncoding = $encodingBefore
+    foreach ($mode in @('story', 'ctf')) {
+        foreach ($recordSource in @('cli', 'dll')) {
+            $file = Join-Path $recordings.FullName "$mode-$recordSource.jsonl"
+            if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+        }
+    }
+    Remove-Item -LiteralPath $recordings.FullName
 }

@@ -14,6 +14,8 @@ type Mode string
 const (
 	Story Mode = "story"
 	CTF   Mode = "ctf"
+	Duel  Mode = "duel"
+	Siege Mode = "siege"
 )
 
 type Phase string
@@ -41,20 +43,24 @@ type Rules struct {
 	// IncomeTurnLimit counts each player's own turns per battle. Zero is unlimited.
 	IncomeTurnLimit int
 	MaterialPayment model.MaterialPaymentRules
+	// CardGeneration deals both CTF decks from seeded training cards. Nil uses the starter decks.
+	CardGeneration *CardGeneration
 }
 
 type Game struct {
-	mode       Mode
-	rules      Rules
-	seed       int64
-	stage      int
-	phase      Phase
-	battle     *battle
-	leaders    [2]leaderDefinition
-	selectSide int
-	deck       []string
-	gold       int
-	offers     []string
+	mode           Mode
+	rules          Rules
+	seed           int64
+	stage          int
+	phase          Phase
+	battle         *battle
+	leaders        [2]leaderDefinition
+	selectSide     int
+	deck           []string
+	gold           int
+	offers         []string
+	submittedDecks [2][]string
+	online         bool
 }
 
 func New(mode Mode, seed int64) (*Game, error) {
@@ -65,8 +71,18 @@ func NewWithRules(mode Mode, seed int64, rules Rules) (*Game, error) {
 	if rules.IncomeTurnLimit < 0 {
 		return nil, fmt.Errorf("土地収入の手番上限は0以上にしてください")
 	}
+	if config := rules.CardGeneration; config != nil {
+		if mode == Story {
+			return nil, fmt.Errorf("生成カードは対戦モードでのみ使用できます")
+		}
+		if err := config.validate(); err != nil {
+			return nil, err
+		}
+		copied := *config
+		rules.CardGeneration = &copied
+	}
 	switch mode {
-	case Story, CTF:
+	case Story, CTF, Duel, Siege:
 		return &Game{mode: mode, rules: rules, seed: seed, phase: LeaderSelectPhase}, nil
 	default:
 		return nil, fmt.Errorf("未対応のモード %q", mode)
@@ -83,10 +99,27 @@ func (g *Game) chooseLeader(index int) error {
 		g.selectSide = 1
 		return nil
 	}
-	decks := [2][]string{startingDeck(g.leaders[0].material), startingDeck(g.leaders[1].material)}
-	g.battle = newBattle(7, flag, decks, g.stream(0), g.rules, g.leaders)
-	for side, row := range []int{5, 1} {
-		for _, column := range []int{0, 6} {
+	colors := [2]model.Material{g.leaders[0].material, g.leaders[1].material}
+	decks := [2][]string{startingDeck(colors[0]), startingDeck(colors[1])}
+	if g.submittedDecks[0] != nil {
+		decks = g.submittedDecks
+	}
+	var catalog cardCatalog
+	if config := g.rules.CardGeneration; config != nil {
+		decks, catalog = generateDecks(g.stream(3), *config, colors)
+	}
+	size, goal := 7, flag
+	switch g.mode {
+	case Duel:
+		goal = duel
+	case Siege:
+		size, goal = 5, assault
+	}
+	g.battle = newBattle(size, goal, decks, g.stream(0), g.rules, g.leaders, catalog)
+	g.battle.castleOnly = g.mode == CTF && g.online
+	g.submittedDecks = [2][]string{}
+	for side, row := range []int{size - 2, 1} {
+		for _, column := range []int{0, size - 1} {
 			addBattleUnit(g.battle, side, factionCards[g.leaders[side].material][0].Key, pkg.Point{X: column, Y: row})
 		}
 	}
@@ -105,7 +138,7 @@ func (g *Game) beginStage(prayer bool) error {
 	if spec.goal != eliminate {
 		enemies = append(enemies, "aether_archon", "aether_radiance")
 	}
-	b := newBattle(spec.size, spec.goal, [2][]string{g.deck, enemies}, random, g.rules, g.leaders)
+	b := newBattle(spec.size, spec.goal, [2][]string{g.deck, enemies}, random, g.rules, g.leaders, nil)
 	if old := g.battle; old != nil {
 		carry := old.player(0).Materials()
 		for material, amount := range carry {
@@ -304,7 +337,7 @@ func (g *Game) apply(command Command) error {
 }
 
 func (g *Game) finishBattle() {
-	if g.mode == CTF {
+	if g.mode != Story {
 		if g.battle.winner != ongoing {
 			g.phase = EndedPhase
 		}

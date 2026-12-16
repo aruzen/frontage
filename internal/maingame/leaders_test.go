@@ -12,7 +12,7 @@ import (
 
 func leaderBattle(faction int) *battle {
 	return newBattle(5, siege, [2][]string{}, rand.New(rand.NewSource(1)), Rules{},
-		[2]leaderDefinition{leaderDefinitions[faction]})
+		[2]leaderDefinition{leaderDefinitions[faction]}, nil)
 }
 
 func TestLeaderSelectionAndCoreDefeat(t *testing.T) {

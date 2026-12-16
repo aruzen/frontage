@@ -28,7 +28,7 @@ type ReceiveOptions struct {
 }
 
 func DefaultReceiveOptions() ReceiveOptions {
-	return ReceiveOptions{MaxPacketBodySize: 1 << 20, FrameReadTimeout: 30 * time.Second}
+	return ReceiveOptions{MaxPacketBodySize: network.MaxFrameBodySize, FrameReadTimeout: 30 * time.Second}
 }
 
 func ReceiveLoop(ctx context.Context, conn net.Conn, systemChan chan network.UnsolvedPacket,

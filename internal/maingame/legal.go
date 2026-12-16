@@ -65,7 +65,7 @@ func (b *battle) validate(c Command) error {
 }
 
 func (b *battle) isCastle(p pkg.Point) bool {
-	return (b.goal == siege || b.goal == flag) && (p == b.castle(0) || p == b.castle(1))
+	return (b.goal == siege || b.goal == assault || b.goal == flag) && (p == b.castle(0) || p == b.castle(1))
 }
 
 func (b *battle) sameLane(a, c pkg.Point) bool {
@@ -105,7 +105,7 @@ func (b *battle) validateCard(c Command) error {
 		return fmt.Errorf("手札にその番号のカードはありません")
 	}
 	instance := hand[c.Index]
-	def, ok := cardDefinitions[string(instance.LocalizeTag())]
+	def, ok := b.catalog.of(instance)
 	if !ok {
 		return fmt.Errorf("使用できるカードではありません")
 	}
@@ -223,7 +223,7 @@ func (b *battle) legal() []Command {
 	player := b.player(b.side())
 	materials := player.Materials()
 	for index, instance := range player.Hand {
-		def := cardDefinitions[string(instance.LocalizeTag())]
+		def, _ := b.catalog.of(instance)
 		if b.missingLand(b.side(), def) != nil || !materials.CanPay(instance.PlayCost(), b.rules.MaterialPayment) {
 			continue
 		}

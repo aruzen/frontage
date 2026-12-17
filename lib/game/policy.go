@@ -50,9 +50,12 @@ type suggestion struct {
 	Error string  `json:"error,omitempty"`
 }
 
-// FrontageSuggestCommand asks a policy for the side to act in a battle and
-// returns allocated UTF-8 JSON: {"ok":true,"command":"move ...","value":0.3},
-// or ok=false and an error. Send the command with FrontageApplyGameCommand; the
+// FrontageSuggestCommand asks a policy for the side whose decision is pending,
+// in a leader selection or a battle, and returns allocated UTF-8 JSON:
+// {"ok":true,"command":"move ...","value":0.3}, or ok=false and an error. The
+// leader is picked at random from the game's seed, as the CLI's -ai does; the
+// network does not choose leaders. After policy.TurnLimit commands in one turn
+// the suggestion is "end". Send the command with FrontageApplyGameCommand; the
 // game does not change here. The policy must be one of the game's mode.
 //
 //export FrontageSuggestCommand
@@ -81,14 +84,27 @@ func suggest(gameID, policyID uint64) suggestion {
 	if handle.game == nil {
 		return suggestion{Error: "無効なゲームハンドルです"}
 	}
-	if mode := handle.game.Snapshot().Mode; mode != net.Mode {
-		return suggestion{Error: "モデルは" + string(net.Mode) + "用で、ゲームは" + string(mode) + "です"}
+	state := handle.game.Snapshot()
+	if state.Mode != net.Mode {
+		return suggestion{Error: "モデルは" + string(net.Mode) + "用で、ゲームは" + string(state.Mode) + "です"}
 	}
-	decision, err := net.Decide(handle.game)
+	side := policy.DecidingSide(handle.game)
+	if side < 0 {
+		return suggestion{Error: "リーダー選択か戦闘の判断を待っていません"}
+	}
+	player := handle.players[side]
+	if player == nil || player.Net() != net {
+		player = policy.NewPlayer(net, side, 0, state.Seed)
+		handle.players[side] = player
+	}
+	move, ok, err := player.Decide(handle.game)
 	if err != nil {
 		return suggestion{Error: err.Error()}
 	}
-	return suggestion{OK: true, Command: decision.Legal[decision.Best].String(), Value: decision.Value}
+	if !ok {
+		return suggestion{Error: "リーダー選択か戦闘の判断を待っていません"}
+	}
+	return suggestion{OK: true, Command: move.Command, Value: move.Value}
 }
 
 // FrontageFreePolicy releases a policy handle. Zero indicates success, -1 an invalid handle.

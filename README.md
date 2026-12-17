@@ -257,8 +257,9 @@ Windows x64でCLIと本編C APIをビルドするには、Go・Zig・Visual Stud
 | `FrontageFreeString(response)` | 状態・操作結果・リプレイの取得関数が返した文字列を解放します。 |
 | `FrontageCloseGame(handle)` | セッションを破棄します。成功時は0、無効なハンドルは-1です。 |
 | `FrontageLoadPolicy(path)` | 学習済みモデル（`rl/models/duel.safetensors` など）を読み込み、モデルハンドルを返します。失敗時は0です。 |
-| `FrontageSuggestCommand(handle, policy)` | 手番側の次の一手を `{"ok":true,"command":"...","value":0.3}` のJSONで返します。ゲームは変わらないので、`command` を `FrontageApplyGameCommand` で送ります。詳しくは `rl/models/README.md` を参照してください。 |
+| `FrontageSuggestCommand(handle, policy)` | リーダー選択または戦闘で、判断を待っている側の次の一手を `{"ok":true,"command":"...","value":0.3}` のJSONで返します。リーダーはCLIの `-ai` と同じくシードから無作為に選び、1手番に64回操作しても終えない場合は `end` を返します。ゲームは変わらないので、`command` を `FrontageApplyGameCommand` で送ります。詳しくは `rl/models/README.md` を参照してください。 |
 | `FrontageFreePolicy(policy)` | モデルハンドルを解放します。成功時は0、無効なハンドルは-1です。 |
+| `FrontageSetGameViewer(handle, side)` | 以降の状態で、指定した陣営（0か1）の手札だけを返します。AIと対戦するときに相手の手札を隠すために使います。-1で手番側の手札に戻します。成功時は0、無効なハンドルや陣営は-1です。リプレイには両者の手札が残ります。 |
 
 応答の `ok` を確認し、`state.legal` の操作文字列をそのまま送れます。不正操作では `ok=false` と `error` が返り、状態は保持されます。無効なハンドルの `state` は `null` です。勝者の番号は `state.battle.winner` の0または1で、進行中は-1、引き分けは2です。CTFの `hand` は現在の手番側の手札です。
 

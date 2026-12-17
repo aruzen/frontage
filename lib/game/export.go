@@ -13,12 +13,17 @@ import (
 	"unsafe"
 
 	"frontage/internal/maingame"
+	"frontage/internal/policy"
 )
 
 type gameHandle struct {
 	mu     sync.Mutex
 	game   *maingame.Game
 	replay *gameReplay
+	// viewer is the side whose hand the responses show, plus one; zero shows
+	// the side to act, as in a local match between two people.
+	viewer  int
+	players [2]*policy.Player // computers created by FrontageSuggestCommand
 }
 
 type gameReplay struct {
@@ -125,6 +130,14 @@ func FrontageGetGameReplay(id C.uint64_t) *C.char {
 }
 
 func gameResponse(id uint64, command *string) *C.char {
+	data, err := json.Marshal(respond(id, command))
+	if err != nil {
+		return C.CString(`{"ok":false,"error":"response encoding failed","state":null}`)
+	}
+	return C.CString(string(data))
+}
+
+func respond(id uint64, command *string) maingame.Response {
 	response := maingame.Response{Error: "無効なゲームハンドルです"}
 	handle := findGame(id)
 	if handle != nil {
@@ -140,14 +153,44 @@ func gameResponse(id uint64, command *string) *C.char {
 					}
 				}
 			}
+			// The replay keeps both hands; the response shows only the viewer's.
+			if handle.viewer != 0 && response.State != nil {
+				state := handle.game.StateFor(handle.viewer - 1)
+				response.State = &state
+			}
 		}
 		handle.mu.Unlock()
 	}
-	data, err := json.Marshal(response)
-	if err != nil {
-		return C.CString(`{"ok":false,"error":"response encoding failed","state":null}`)
+	return response
+}
+
+// FrontageSetGameViewer makes later states show only side's hand (0 or 1),
+// for a player sitting with a computer opponent; -1 restores the hand of the
+// side to act. Zero indicates success, -1 an invalid handle or side.
+//
+//export FrontageSetGameViewer
+func FrontageSetGameViewer(id C.uint64_t, side C.int) C.int {
+	if !setViewer(uint64(id), int(side)) {
+		return -1
 	}
-	return C.CString(string(data))
+	return 0
+}
+
+func setViewer(id uint64, side int) bool {
+	if side < -1 || side > 1 {
+		return false
+	}
+	handle := findGame(id)
+	if handle == nil {
+		return false
+	}
+	handle.mu.Lock()
+	defer handle.mu.Unlock()
+	if handle.game == nil {
+		return false
+	}
+	handle.viewer = side + 1
+	return true
 }
 
 // FrontageCloseGame releases a handle. Zero indicates success, -1 an invalid handle.

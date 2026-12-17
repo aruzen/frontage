@@ -4,27 +4,18 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math/rand/v2"
 	"path/filepath"
 
 	"frontage/internal/maingame"
 	"frontage/internal/policy"
 )
 
-// computerTurnLimit ends the computer's turn if a model keeps acting without
-// ending it. The released models were never cut off in training, so this is
-// only a guard against an endless turn.
-const computerTurnLimit = 64
-
 // computer plays one side of a local match with a released model.
 type computer struct {
-	net    *policy.Net
+	player *policy.Player
 	path   string
 	side   int // 0 or 1
 	leader int // 1-based leader number; 0 picks one at random
-	random *rand.Rand
-	turn   int
-	acts   int
 }
 
 func defaultModelPath(mode maingame.Mode) string {
@@ -52,40 +43,12 @@ func newComputer(mode maingame.Mode, path string, side, leader int, seed int64) 
 		return nil, fmt.Errorf("モデル %s は %s 用で、%s では使えません", path, net.Mode, mode)
 	}
 	return &computer{
-		net: net, path: path, side: side - 1, leader: leader,
-		random: rand.New(rand.NewPCG(uint64(seed), 0x5eed_a1)),
+		player: policy.NewPlayer(net, side-1, leader, seed),
+		path:   path, side: side - 1, leader: leader,
 	}, nil
 }
 
 // next returns the computer's command when the pending decision is its own.
 func (c *computer) next(game *maingame.Game) (string, bool, error) {
-	state := game.Snapshot()
-	switch state.Phase {
-	case maingame.LeaderSelectPhase:
-		if state.SelectSide == nil || *state.SelectSide != c.side {
-			return "", false, nil
-		}
-		leader := c.leader
-		if leader == 0 {
-			leader = c.random.IntN(len(state.LeaderChoices)) + 1
-		}
-		return fmt.Sprintf("leader %d", leader), true, nil
-	case maingame.BattlePhase:
-		if game.ActiveSide() != c.side {
-			return "", false, nil
-		}
-		if state.Battle.Turn != c.turn {
-			c.turn, c.acts = state.Battle.Turn, 0
-		}
-		c.acts++
-		if c.acts > computerTurnLimit {
-			return "end", true, nil
-		}
-		command, err := c.net.Choose(game)
-		if err != nil {
-			return "", false, err
-		}
-		return command.String(), true, nil
-	}
-	return "", false, nil
+	return c.player.Next(game)
 }

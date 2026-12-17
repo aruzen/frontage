@@ -26,6 +26,10 @@ func main() {
 	tlsEnabled := flag.Bool("tls", false, "対戦サーバーへTLSで接続")
 	deckPath := flag.String("deck", "", "オンライン対戦に送るデッキJSONまたはストーリーのリプレイ")
 	starterDeck := flag.Int("starter-deck", 0, "リーダー番号に対応するデッキのカードキーをJSONで出力")
+	versusAI := flag.Bool("ai", false, "学習済みモデルのAIと対戦（duel / ctf）")
+	aiModel := flag.String("ai-model", "", "AIのモデル（既定は rl/models/<mode>.safetensors）")
+	aiSide := flag.Int("ai-side", 2, "AIが操作する陣営（1 = 先手、2 = 後手）")
+	aiLeader := flag.Int("ai-leader", 0, "AIのリーダー番号（0 はシードから無作為に選ぶ）")
 	flag.Parse()
 	var rules maingame.Rules
 	if *generated {
@@ -40,16 +44,27 @@ func main() {
 			}
 			return json.NewEncoder(os.Stdout).Encode(deck)
 		}
+		aiFlags := *versusAI || *aiModel != ""
 		if *connect != "" {
-			if *recordPath != "" || *replayPath != "" || *generated {
-				return fmt.Errorf("-connect は -record、-replay、-generated-cards と同時に指定できません")
+			if *recordPath != "" || *replayPath != "" || *generated || aiFlags {
+				return fmt.Errorf("-connect は -record、-replay、-generated-cards、-ai と同時に指定できません")
 			}
 			return runOnline(os.Stdin, os.Stdout, *connect, *tlsEnabled, maingame.Mode(*mode), *deckPath, *jsonOutput)
 		}
 		if *deckPath != "" || *tlsEnabled {
 			return fmt.Errorf("-deck と -tls は -connect と組み合わせてください")
 		}
-		return runCLI(maingame.Mode(*mode), *seed, rules, *jsonOutput, *recordPath, *replayPath)
+		var ai *computer
+		if aiFlags {
+			if *replayPath != "" {
+				return fmt.Errorf("-ai と -replay は同時に指定できません")
+			}
+			var err error
+			if ai, err = newComputer(maingame.Mode(*mode), *aiModel, *aiSide, *aiLeader, *seed); err != nil {
+				return err
+			}
+		}
+		return runCLI(maingame.Mode(*mode), *seed, rules, *jsonOutput, *recordPath, *replayPath, ai)
 	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -57,7 +72,7 @@ func main() {
 	}
 }
 
-func runCLI(mode maingame.Mode, seed int64, rules maingame.Rules, jsonOutput bool, recordPath, replayPath string) error {
+func runCLI(mode maingame.Mode, seed int64, rules maingame.Rules, jsonOutput bool, recordPath, replayPath string, ai *computer) error {
 	if replayPath != "" {
 		if recordPath != "" {
 			return fmt.Errorf("-record と -replay は同時に指定できません")
@@ -73,20 +88,40 @@ func runCLI(mode maingame.Mode, seed int64, rules maingame.Rules, jsonOutput boo
 	if err != nil {
 		return err
 	}
+	if ai != nil {
+		if leaders := len(game.Snapshot().LeaderChoices); ai.leader < 0 || ai.leader > leaders {
+			return fmt.Errorf("-ai-leader は0から%dの番号にしてください", leaders)
+		}
+	}
 	if recordPath == "" {
-		return run(os.Stdin, os.Stdout, game, jsonOutput, nil)
+		return run(os.Stdin, os.Stdout, game, jsonOutput, nil, ai)
 	}
 	file, err := os.OpenFile(recordPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
 	if err != nil {
 		return err
 	}
-	runErr := run(os.Stdin, os.Stdout, game, jsonOutput, file)
+	runErr := run(os.Stdin, os.Stdout, game, jsonOutput, file, ai)
 	return errors.Join(runErr, file.Close())
 }
 
-func run(input io.Reader, output io.Writer, game *maingame.Game, jsonOutput bool, record io.Writer) error {
+// computerMove is a JSON output line for a command the computer played.
+type computerMove struct {
+	AI string `json:"ai"`
+	maingame.Response
+}
+
+func run(input io.Reader, output io.Writer, game *maingame.Game, jsonOutput bool, record io.Writer, ai *computer) error {
 	encoder := json.NewEncoder(output)
+	// Against the computer, the player only ever sees their own hand.
+	view := func(response maingame.Response) maingame.Response {
+		if ai != nil {
+			state := game.StateFor(1 - ai.side)
+			response.State = &state
+		}
+		return response
+	}
 	show := func(response maingame.Response) error {
+		response = view(response)
 		if jsonOutput {
 			return encoder.Encode(response)
 		}
@@ -105,8 +140,52 @@ func run(input io.Reader, output io.Writer, game *maingame.Game, jsonOutput bool
 			return err
 		}
 	}
-	if err := show(initial); err != nil {
-		return err
+	// play lets the computer act until the next decision is the player's.
+	play := func() error {
+		for {
+			command, ok, err := ai.next(game)
+			if err != nil || !ok {
+				return err
+			}
+			response := game.Execute(command)
+			if !response.OK {
+				return fmt.Errorf("AIの操作 %q が失敗しました: %s", command, response.Error)
+			}
+			if recorder != nil {
+				if err := recorder.Record(command, response.State); err != nil {
+					return err
+				}
+			}
+			if jsonOutput {
+				if err := encoder.Encode(computerMove{AI: command, Response: view(response)}); err != nil {
+					return err
+				}
+				continue
+			}
+			note := ""
+			if leader := response.State.Leaders[ai.side]; strings.HasPrefix(command, "leader") && leader != nil {
+				note = "（" + leader.Name + "）"
+			}
+			fmt.Fprintf(output, "AI(P%d) > %s%s\n", ai.side+1, command, note)
+		}
+	}
+	if ai == nil || jsonOutput {
+		if err := show(initial); err != nil {
+			return err
+		}
+	}
+	if ai != nil {
+		if !jsonOutput {
+			fmt.Fprintf(output, "AI（%s）がP%dを操作します。あなたはP%dです。\n", ai.path, ai.side+1, 2-ai.side)
+		}
+		if err := play(); err != nil {
+			return err
+		}
+		if !jsonOutput {
+			if err := show(game.Status()); err != nil {
+				return err
+			}
+		}
 	}
 	scanner := bufio.NewScanner(input)
 	firstLine := true
@@ -137,7 +216,21 @@ func run(input io.Reader, output io.Writer, game *maingame.Game, jsonOutput bool
 					return err
 				}
 			}
-			err = show(response)
+			if ai == nil || !response.OK {
+				err = show(response)
+				break
+			}
+			if jsonOutput {
+				if err := show(response); err != nil {
+					return err
+				}
+			}
+			if err := play(); err != nil {
+				return err
+			}
+			if !jsonOutput {
+				err = show(game.Status())
+			}
 		}
 		if err != nil {
 			return err

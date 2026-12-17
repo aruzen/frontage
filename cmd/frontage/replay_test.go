@@ -17,7 +17,7 @@ func TestReplayRecordsAcceptedCommandsAndSupportsNavigation(t *testing.T) {
 	}
 	input := strings.NewReader("leader 4\ninvalid command\nleader 6\nstate\nend\nquit\n")
 	var live, recording bytes.Buffer
-	if err := run(input, &live, game, true, &recording); err != nil {
+	if err := run(input, &live, game, true, &recording, nil); err != nil {
 		t.Fatal(err)
 	}
 

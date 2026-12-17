@@ -163,6 +163,12 @@ func (g *Game) Snapshot() State {
 	return g.snapshot(handSide, true)
 }
 
+// StateFor is Snapshot with side's hand, so a player sitting with a computer
+// opponent never sees the computer's cards.
+func (g *Game) StateFor(side int) State {
+	return g.snapshot(side, true)
+}
+
 func (g *Game) snapshot(handSide int, includeLegal bool) State {
 	s := State{
 		Mode: g.mode, Seed: g.seed, Phase: g.phase, Gold: g.gold,

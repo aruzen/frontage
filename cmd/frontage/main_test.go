@@ -32,7 +32,7 @@ func TestCLICompletesReplays(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := run(input, &output, game, true, nil); err != nil {
+			if err := run(input, &output, game, true, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			decoder := json.NewDecoder(&output)

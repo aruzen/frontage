@@ -32,6 +32,8 @@ def load_policy(path: str, device: torch.device) -> PolicyNet:
     net = PolicyNet(layout(load_library()), args["width"], args["blocks"]).to(device)
     net.load_state_dict(state["model"])
     net.mode = args.get("mode", "ctf")  # checkpoints from before --mode learned CTF
+    # The value head learned the outcome minus this potential (see train.compute_advantages).
+    net.shaping, net.shaping_scale = args.get("shaping", 0.3), args.get("shaping_scale", 20.0)
     return net.eval()
 
 

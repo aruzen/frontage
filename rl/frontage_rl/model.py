@@ -63,14 +63,8 @@ class PolicyNet(nn.Module):
         self.action_context = nn.Linear(width, width)
         self.action_out = mlp(width, width, 1)
 
-    def forward(self, board: torch.Tensor, global_: torch.Tensor, hand: torch.Tensor,
-                actions: torch.Tensor, counts: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Returns masked logits (B, A) and values (B,).
-
-        actions is (B, A, 5) with kind, hand slot, source cell, target cell, and
-        skill slot; padding rows are ignored through counts.
-        """
-        batch, width = board.shape[0], self.width
+    def trunk(self, board: torch.Tensor, global_: torch.Tensor, hand: torch.Tensor):
+        """Shared features: per-cell features (B, cells, W), card embeddings, the summary, and the value."""
         g = self.global_in(global_)
         cards = self.card_in(hand)
         present = (hand[..., 0] > 0.5).unsqueeze(-1)
@@ -85,7 +79,21 @@ class PolicyNet(nn.Module):
             x = block(x)
         cells = x.flatten(2).transpose(1, 2)  # (B, cells, W)
         summary = self.summary(torch.cat([cells.mean(1), cells.max(1).values, g, hand_mean], -1))
-        value = self.value_head(summary).squeeze(-1)
+        return cells, cards, summary, self.value_head(summary).squeeze(-1)
+
+    def value(self, board: torch.Tensor, global_: torch.Tensor, hand: torch.Tensor) -> torch.Tensor:
+        """The value alone, for positions whose commands are not needed (lookahead children)."""
+        return self.trunk(board, global_, hand)[3]
+
+    def forward(self, board: torch.Tensor, global_: torch.Tensor, hand: torch.Tensor,
+                actions: torch.Tensor, counts: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Returns masked logits (B, A) and values (B,).
+
+        actions is (B, A, 5) with kind, hand slot, source cell, target cell, and
+        skill slot; padding rows are ignored through counts.
+        """
+        batch, width = board.shape[0], self.width
+        cells, cards, summary, value = self.trunk(board, global_, hand)
 
         actions = actions.long()
         cells = torch.cat([cells, self.null_cell.expand(batch, 1, width)], 1)

@@ -132,6 +132,7 @@ type env struct {
 	record    bool
 	seed      int64
 	leaders   *[2]int // fixed leader picks, nil for random ones
+	finished  bool    // a sandbox row whose game ended or was never started
 	history   []string
 	replay    *Replay // the last finished game when recording
 }
@@ -141,6 +142,7 @@ type Vector struct {
 	config    Config
 	envs      []*env
 	overflows atomic.Int64
+	sandbox   bool // made by Fork: no opponents, no new games, and -1 skips a row
 }
 
 // New creates the environments. Call Reset before the first Step.
@@ -277,6 +279,9 @@ func (v *Vector) Step(choices []int32, b *Batch) error {
 	}
 	if len(choices) < len(v.envs) {
 		return errors.New("one choice per environment is required")
+	}
+	if v.sandbox {
+		return v.stepSandbox(choices, b)
 	}
 	for i, e := range v.envs {
 		if e.game == nil {

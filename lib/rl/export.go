@@ -31,7 +31,7 @@ import (
 	"frontage/internal/rlenv"
 )
 
-const apiVersion = 4
+const apiVersion = 5
 
 type handle struct {
 	mu     sync.Mutex
@@ -125,12 +125,15 @@ func FrontageRLMaxActions(id C.uint64_t) C.int {
 }
 
 func batch(v *rlenv.Vector, b *C.FrontageRLBatch) *rlenv.Batch {
-	n := v.Envs()
+	return rowsBatch(v.Envs(), v.MaxActions(), b)
+}
+
+func rowsBatch(n, maxActions int, b *C.FrontageRLBatch) *rlenv.Batch {
 	return &rlenv.Batch{
 		Board:      unsafe.Slice((*float32)(unsafe.Pointer(b.board)), n*rlenv.BoardSize),
 		Global:     unsafe.Slice((*float32)(unsafe.Pointer(b.global)), n*rlenv.GlobalSize),
 		Hand:       unsafe.Slice((*float32)(unsafe.Pointer(b.hand)), n*rlenv.HandSize),
-		Actions:    unsafe.Slice((*int32)(unsafe.Pointer(b.actions)), n*v.MaxActions()*rlenv.ActionFields),
+		Actions:    unsafe.Slice((*int32)(unsafe.Pointer(b.actions)), n*maxActions*rlenv.ActionFields),
 		Counts:     unsafe.Slice((*int32)(unsafe.Pointer(b.counts)), n),
 		Sides:      unsafe.Slice((*int32)(unsafe.Pointer(b.sides)), n),
 		Potentials: unsafe.Slice((*float32)(unsafe.Pointer(b.potentials)), n),
@@ -177,6 +180,79 @@ func FrontageRLStep(id C.uint64_t, choices *C.int32_t, b *C.FrontageRLBatch) C.i
 		}
 		return v.Step(unsafe.Slice((*int32)(unsafe.Pointer(choices)), v.Envs()), out)
 	})
+}
+
+// FrontageRLExpand observes the positions one command away from every
+// environment's current observation, k candidates per environment. choices
+// holds envs*k legal command indexes (negative for an unused row); board,
+// global, hand, sides, and winners receive envs*k rows. Nothing else changes.
+//
+//export FrontageRLExpand
+func FrontageRLExpand(id C.uint64_t, k C.int, choices *C.int32_t, board, global, hand *C.float,
+	sides, winners *C.int32_t) C.int {
+	h := lookup(id)
+	if h == nil {
+		return -1
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.err = ""
+	if k < 1 || choices == nil || board == nil || global == nil || hand == nil || sides == nil || winners == nil {
+		h.err = "expand needs k >= 1 and non-null buffers"
+		return -1
+	}
+	n := h.vector.Envs() * int(k)
+	children := &rlenv.Children{
+		K:       int(k),
+		Board:   unsafe.Slice((*float32)(unsafe.Pointer(board)), n*rlenv.BoardSize),
+		Global:  unsafe.Slice((*float32)(unsafe.Pointer(global)), n*rlenv.GlobalSize),
+		Hand:    unsafe.Slice((*float32)(unsafe.Pointer(hand)), n*rlenv.HandSize),
+		Sides:   unsafe.Slice((*int32)(unsafe.Pointer(sides)), n),
+		Winners: unsafe.Slice((*int32)(unsafe.Pointer(winners)), n),
+	}
+	if err := h.vector.Expand(unsafe.Slice((*int32)(unsafe.Pointer(choices)), n), children); err != nil {
+		h.err = err.Error()
+		return -1
+	}
+	return 0
+}
+
+// FrontageRLFork copies every environment's game k times, applies one of its
+// legal commands to each copy (choices holds envs*k indexes, negative for an
+// empty row), and returns a sandbox handle with envs*k rows, or zero on
+// failure (the error is on id). b must hold envs*k rows and receives the first
+// observations. Step the sandbox like any handle: -1 leaves a row as it is, a
+// finished row reports done and its winner, and no new games are dealt.
+// Close it when done.
+//
+//export FrontageRLFork
+func FrontageRLFork(id C.uint64_t, k C.int, choices *C.int32_t, b *C.FrontageRLBatch) C.uint64_t {
+	h := lookup(id)
+	if h == nil {
+		return 0
+	}
+	h.mu.Lock()
+	h.err = ""
+	if k < 1 || choices == nil || b == nil || b.board == nil || b.global == nil || b.hand == nil || b.actions == nil ||
+		b.counts == nil || b.sides == nil || b.potentials == nil || b.done == nil || b.winners == nil || b.lengths == nil {
+		h.err = "fork needs k >= 1, choices, and a batch without null buffers"
+		h.mu.Unlock()
+		return 0
+	}
+	rows := h.vector.Envs() * int(k)
+	out := rowsBatch(rows, h.vector.MaxActions(), b)
+	sandbox, err := h.vector.Fork(unsafe.Slice((*int32)(unsafe.Pointer(choices)), rows), int(k), out)
+	if err != nil {
+		h.err = err.Error()
+		h.mu.Unlock()
+		return 0
+	}
+	h.mu.Unlock()
+	handles.Lock()
+	defer handles.Unlock()
+	handles.last++
+	handles.list[handles.last] = &handle{vector: sandbox}
+	return C.uint64_t(handles.last)
 }
 
 // FrontageRLSetOpponent changes an environment's opponent from its next episode.

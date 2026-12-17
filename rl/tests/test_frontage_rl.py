@@ -13,6 +13,7 @@ from frontage_rl.env import ACTION_END, GREEDY_BOT, RANDOM_BOT, SELF_PLAY, VecEn
 from frontage_rl.evaluate import record
 from frontage_rl.matchups import leader_names, round_robin, scores
 from frontage_rl.model import NEG_INF, PolicyNet
+from frontage_rl.search import turn_lookahead
 from frontage_rl.train import RUNS, compute_advantages, env_tensors, main
 
 
@@ -99,6 +100,40 @@ class EnvTest(unittest.TestCase):
         others = ~np.eye(n, dtype=bool)
         np.testing.assert_allclose((score + score.T)[others], 1)
         self.assertTrue((games[others] == 3).all())
+
+
+class LookaheadTest(unittest.TestCase):
+    def test_fork_copies_games_without_changing_them(self):
+        with VecEnv(2, seed=5, mode="duel") as env:
+            env.reset()
+            board = env.board.copy()
+            choices = np.array([[0, -1], [env.counts[1] - 1, 0]])
+            with env.fork(choices) as sandbox:
+                self.assertEqual(sandbox.envs, 4)
+                self.assertEqual((sandbox.done[1], sandbox.winners[1]), (1, -1))  # the empty row
+                self.assertEqual(sandbox.done[0], 0)
+                np.testing.assert_array_equal(env.board, board)
+                self.assertNotEqual(sandbox.sides[2], env.sides[1])  # "end" passed the turn
+                before = sandbox.board.copy()
+                step = np.full(4, -1, np.int32)
+                step[0] = sandbox.counts[0] - 1
+                sandbox.step(step)
+                np.testing.assert_array_equal(sandbox.board[2:], before[2:])  # rows given -1 stay
+            children = env.expand(choices)
+            self.assertEqual(children.sides[1], -1)
+            np.testing.assert_array_equal(children.board[2], before[2])
+
+    def test_lookahead_only_moves_candidate_logits(self):
+        net = PolicyNet(layout(load_library()), width=32, blocks=1).eval()
+        net.mode, net.shaping, net.shaping_scale = "duel", 0.3, 20.0
+        with VecEnv(3, seed=6, mode="duel") as env, torch.no_grad():
+            env.reset()
+            logits, value = net(*env_tensors(env, torch.device("cpu")))
+            improved = turn_lookahead(net, env, logits, value, k=3, temperature=0.1)
+            moved = (improved != logits).sum(1)
+            self.assertTrue((moved <= 2).all())
+            for i, count in enumerate(env.counts):
+                self.assertEqual(improved[i, count - 1], logits[i, count - 1])  # "end" keeps its score
 
 
 class ModelTest(unittest.TestCase):

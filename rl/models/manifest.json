@@ -1,0 +1,54 @@
+{
+ "duel": {
+  "file": "duel.pt",
+  "sha256": "c5063c069ae420025c3d32f3f7ce643fb914a2d0208f5d491065f4d5dd3ff7cf",
+  "weights": "duel.safetensors",
+  "weights_sha256": "4c7f5e54f1a071d0b7a582657198127bc58da7a44b810d17642fc9a97b3e974e",
+  "samples": "duel.samples.json",
+  "mode": "duel",
+  "released": "2026-12-17",
+  "source": "rl/runs/duel-v2-cont/latest.pt",
+  "run": "duel-v2-cont",
+  "update": 2612,
+  "decisions": 85590016,
+  "width": 128,
+  "blocks": 4,
+  "layout": {
+   "channels": 70,
+   "width": 7,
+   "global_size": 270,
+   "hand_slots": 8,
+   "card_size": 129,
+   "action_fields": 5
+  },
+  "rl_api_version": 5,
+  "git_commit": "3e9d6c129630d0fec323d0fdd8c900b046d941d3",
+  "observe_go_sha256": "f81ba1ba812f6de7afe2d5b4dc489dc41b1f564075d397044ab56ccf9f87970a"
+ },
+ "ctf": {
+  "file": "ctf.pt",
+  "sha256": "7b9c0dec43a348fb2431da3101d05984b87fb104aec292cdac27495676522474",
+  "weights": "ctf.safetensors",
+  "weights_sha256": "f16441e051d51586f05dcaf4e1656dc4fab59e6d7322ee8cec9ee9ec573908f5",
+  "samples": "ctf.samples.json",
+  "mode": "ctf",
+  "released": "2026-12-17",
+  "source": "rl/runs/ctf-v3-cont/latest.pt",
+  "run": "ctf-v3-cont",
+  "update": 3103,
+  "decisions": 101679104,
+  "width": 128,
+  "blocks": 4,
+  "layout": {
+   "channels": 70,
+   "width": 7,
+   "global_size": 270,
+   "hand_slots": 8,
+   "card_size": 129,
+   "action_fields": 5
+  },
+  "rl_api_version": 5,
+  "git_commit": "3e9d6c129630d0fec323d0fdd8c900b046d941d3",
+  "observe_go_sha256": "f81ba1ba812f6de7afe2d5b4dc489dc41b1f564075d397044ab56ccf9f87970a"
+ }
+}
